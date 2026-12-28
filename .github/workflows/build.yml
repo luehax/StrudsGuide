@@ -19,7 +19,7 @@ jobs:
 
           cat << 'EOF' > src/main/resources/plugin.yml
           name: StrudsGuide
-          version: 1.1.0
+          version: 1.2.1
           main: com.strudsen.guide.StrudsGuide
           api-version: '1.21'
           description: Flashy semi-holographic spawn command & update boards, interactive 3D Steve Guide NPC, and Native Dialog /commands & /updates menus
@@ -44,6 +44,7 @@ jobs:
 
           cat << 'EOF' > src/main/resources/config.yml
           # Managed automatically by /update live (0 = no live broadcast yet; increments each time OP pushes an update live!)
+          config-version: 2
           update-version: 0
           auto-open-dialog-on-new-update: false
           board-scale: 1.05
@@ -66,7 +67,7 @@ jobs:
               <modelVersion>4.0.0</modelVersion>
               <groupId>com.strudsen</groupId>
               <artifactId>StrudsGuide</artifactId>
-              <version>1.1.0</version>
+              <version>1.2.1</version>
               <packaging>jar</packaging>
               <properties>
                   <maven.compiler.source>21</maven.compiler.source>
@@ -210,12 +211,12 @@ jobs:
               }
 
               private static final List<CmdEntry> PVP_COMMANDS = List.of(
-                      new CmdEntry("/duel", "Open 1v1 Duels GUI & 5 huge stadiums", "netherite_sword", "duel"),
+                      new CmdEntry("/duel", "1v1 Duels GUI & 5 huge stadiums", "netherite_sword", "duel"),
                       new CmdEntry("/duel <player>", "Challenge any player to a 1v1", "diamond_sword", null),
-                      new CmdEntry("/teams", "Teams GUI (20 max, GuildLeader, Vault, Home)", "golden_helmet", "teams"),
+                      new CmdEntry("/teams", "Teams GUI (20 max, Vault & Home)", "golden_helmet", "teams"),
                       new CmdEntry("/tc", "Private Team Chat Room GUI", "oak_sign", "tc"),
-                      new CmdEntry("/rtpq", "2-player random teleport PvP queue", "blaze_powder", "rtpq"),
-                      new CmdEntry("/stats [player]", "View PvP kills, deaths & playtime", "spyglass", "stats")
+                      new CmdEntry("/rtpq", "2-player random PvP queue", "blaze_powder", "rtpq"),
+                      new CmdEntry("/stats [player]", "View kills, deaths & playtime", "spyglass", "stats")
               );
 
               private static final List<CmdEntry> ECONOMY_COMMANDS = List.of(
@@ -287,7 +288,7 @@ jobs:
                   // Lightweight 4-tick animation loop (only animates when players are within 24 blocks!)
                   Bukkit.getScheduler().runTaskTimer(this, this::animateDisplaysTick, 40L, 4L);
 
-                  getLogger().info("StrudsGuide v1.1.0 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
+                  getLogger().info("StrudsGuide v1.2.1 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
               }
 
               @Override
@@ -298,6 +299,13 @@ jobs:
 
               private void loadSettingsFromConfig() {
                   reloadConfig();
+                  if (getConfig().getInt("config-version", 1) < 2) {
+                      if (Math.abs(getConfig().getDouble("board-scale", 1.15) - 1.15) < 0.01) {
+                          getConfig().set("board-scale", 1.05);
+                      }
+                      getConfig().set("config-version", 2);
+                      saveConfig();
+                  }
                   updateVersion = Math.max(0, getConfig().getInt("update-version", 0));
                   autoOpenOnUpdate = getConfig().getBoolean("auto-open-dialog-on-new-update", false);
                   // Keep strictly >= 1.05 so Geyser Bedrock players always see TextDisplay holograms cleanly!
@@ -553,11 +561,12 @@ jobs:
 
                   // 4 sleek curved boards fanned neatly behind & flanking Steve (zero overlap, super cinematic!)
                   // Angles & offsets relative to Steve: inner pair behind-left/right, outer pair angled inward
+                  // Wide curved semicircle arc (~6.6 blocks center-to-center -> crisp ~1.8-block gap between every panel!)
                   double[][] layout = {
-                          {-7.2, -2.4, 30.0},   // WHATSNEW (far left, angled inward)
-                          {-2.6, -4.6, 10.0},   // PVP (back left)
-                          { 2.6, -4.6, -10.0},  // ECONOMY (back right)
-                          { 7.2, -2.4, -30.0}   // WORLD (far right, angled inward)
+                          {-9.4, -3.4, 28.0},   // WHATSNEW (far left, angled inward)
+                          {-3.4, -6.0, 9.0},    // PVP (back left)
+                          { 3.4, -6.0, -9.0},   // ECONOMY (back right)
+                          { 9.4, -3.4, -28.0}   // WORLD (far right, angled inward)
                   };
 
                   BoardType[] order = {BoardType.WHATSNEW, BoardType.PVP, BoardType.ECONOMY, BoardType.WORLD};
@@ -567,7 +576,7 @@ jobs:
                       float yawOffset = (float) layout[i][2];
 
                       double bx = origin.getX() + (rightX * side) + (fwdX * back);
-                      double by = origin.getY() + 1.35;
+                      double by = origin.getY() + 1.75;
                       double bz = origin.getZ() + (rightZ * side) + (fwdZ * back);
                       Location bLoc = new Location(origin.getWorld(), bx, by, bz, normalizeYaw(facingYaw + yawOffset), 0f);
                       boardLocations.put(order[i], bLoc);
@@ -682,7 +691,7 @@ jobs:
                       d.setBackgroundColor(BOARD_BG);
                       d.setShadowed(true);
                       d.setSeeThrough(false);
-                      d.setLineWidth(240);
+                      d.setLineWidth(195);
                       d.setAlignment(TextDisplay.TextAlignment.CENTER);
                       d.setViewRange(0.75f);
                       d.setBrightness(new Display.Brightness(15, 15));
@@ -804,7 +813,7 @@ jobs:
                   b.append(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD))
                           .append(gradientText(bt.title.toUpperCase(Locale.ROOT), bt.gradStart, bt.gradEnd, true))
                           .append(Component.text(" ✦\n", PURPLE, TextDecoration.BOLD))
-                          .append(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n", TextColor.color(0x6D28D9)));
+                          .append(Component.text("━━━━━━━━━━━━━━━━━━━━━━\n", TextColor.color(0x6D28D9)));
 
                   if (bt == BoardType.WHATSNEW) {
                       for (String line : whatsNewLines) {
@@ -829,7 +838,7 @@ jobs:
                       }
                   }
 
-                  b.append(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n", TextColor.color(0x6D28D9)))
+                  b.append(Component.text("━━━━━━━━━━━━━━━━━━━━━━\n", TextColor.color(0x6D28D9)))
                           .append(Component.text("» Right-Click Board or type ", NamedTextColor.GRAY))
                           .append(Component.text(bt == BoardType.WHATSNEW ? "/updates" : "/commands", CYAN, TextDecoration.BOLD))
                           .append(Component.text(" «", NamedTextColor.GRAY));
@@ -1009,12 +1018,12 @@ jobs:
 
                   Component subtitle = Component.text("Pick a category to browse commands — click any command to run it instantly!", NamedTextColor.GRAY);
                   Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(gradientText("StrudSMP Command Guide", 0xFF4FA3, 0xA855F7, true))
+                          .base(DialogBase.builder(Component.text("StrudSMP Command Guide", NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(List.of(DialogBody.plainMessage(subtitle)))
                                   .build())
                           .type(DialogType.multiAction(buttons).exitAction(closeBtn).columns(2).build()));
-                  player.showDialog(dlg);
+                  safeShowDialog(player, dlg);
               }
 
               public void openCategoryDialog(Player player, BoardType bt) {
@@ -1061,12 +1070,12 @@ jobs:
                           }, ClickCallback.Options.builder().uses(1).build()));
 
                   Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(gradientText(bt.title, bt.gradStart, bt.gradEnd, true))
+                          .base(DialogBase.builder(Component.text(bt.title, NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(List.of(DialogBody.plainMessage(Component.text("Click any command button below to run it right away!", NamedTextColor.GRAY))))
                                   .build())
                           .type(DialogType.multiAction(buttons).exitAction(backBtn).columns(2).build()));
-                  player.showDialog(dlg);
+                  safeShowDialog(player, dlg);
               }
 
               private String[] splitUpdateLine(String line) {
@@ -1160,12 +1169,12 @@ jobs:
                           }, ClickCallback.Options.builder().uses(1).build()));
 
                   Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(gradientText("✦ " + whatsNewTitle + " ✦", 0xFF4FA3, 0xFBBF24, true))
+                          .base(DialogBase.builder(Component.text(whatsNewTitle, NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(bodies)
                                   .build())
                           .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
-                  player.showDialog(dlg);
+                  safeShowDialog(player, dlg);
               }
 
               // OP In-Game Editor for /updates + Spawn "What's New" Board
@@ -1219,13 +1228,13 @@ jobs:
 
                   Component hint = Component.text("Edit title & up to 6 lines (use 'Command - Description' or plain text; leave a box blank to remove it):", NamedTextColor.GRAY);
                   Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(gradientText("Edit Latest Updates", 0xFF4FA3, 0xFBBF24, true))
+                          .base(DialogBase.builder(Component.text("Edit Latest Updates", NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(List.of(DialogBody.plainMessage(hint)))
                                   .inputs(inputs)
                                   .build())
                           .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
-                  admin.showDialog(dlg);
+                  safeShowDialog(admin, dlg);
               }
 
               private void applyEditedUpdates(Player admin, io.papermc.paper.dialog.DialogResponseView response, boolean pushLive) {
@@ -1390,7 +1399,7 @@ jobs:
                   );
 
                   Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(gradientText("Teleport Request — " + modeCmd, 0x38BDF8, 0xC084FC, true))
+                          .base(DialogBase.builder(Component.text("Teleport Request — " + modeCmd, NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(body)
                                   .inputs(List.of(DialogInput.text("tpa_player", Component.text("Player Name"))
@@ -1399,7 +1408,7 @@ jobs:
                                           .build()))
                                   .build())
                           .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
-                  player.showDialog(dlg);
+                  safeShowDialog(player, dlg);
               }
 
               public void openTpaPlayerPickerDialog(Player player, boolean isHere) {
@@ -1459,12 +1468,12 @@ jobs:
                           : Component.text("Tap any player below to send " + modeCmd + " immediately:", NamedTextColor.GRAY);
 
                   Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(gradientText("Select Player (" + modeCmd + ")", 0x38BDF8, 0xC084FC, true))
+                          .base(DialogBase.builder(Component.text("Select Player (" + modeCmd + ")", NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(List.of(DialogBody.plainMessage(subtitle)))
                                   .build())
                           .type(DialogType.multiAction(buttons).exitAction(backBtn).columns(2).build()));
-                  player.showDialog(dlg);
+                  safeShowDialog(player, dlg);
               }
 
               // Smart fuzzy online-player matcher (handles partial names, Bedrock '.' prefixes & typos via Levenshtein distance)
@@ -1593,12 +1602,12 @@ jobs:
                           }, ClickCallback.Options.builder().uses(1).build()));
 
                   Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(gradientText("Random Teleport (/rtp)", 0x4ADE80, 0x38BDF8, true))
+                          .base(DialogBase.builder(Component.text("Random Teleport (/rtp)", NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(List.of(DialogBody.plainMessage(Component.text("Choose which dimension you want to RTP into:", NamedTextColor.GRAY))))
                                   .build())
                           .type(DialogType.multiAction(buttons).exitAction(backBtn).columns(1).build()));
-                  player.showDialog(dlg);
+                  safeShowDialog(player, dlg);
               }
 
               // Native New Home Name Dialog -> sets the home straight through StrudsHomes (/sethome <name>)!
@@ -1611,7 +1620,7 @@ jobs:
                               if (audience instanceof Player p) {
                                   String raw = response.getText("new_home_name");
                                   Bukkit.getScheduler().runTask(this, () -> {
-                                      String clean = raw == null ? "" : raw.trim().replaceAll("\s+", "_");
+                                      String clean = raw == null ? "" : raw.trim().replaceAll("\\s+", "_");
                                       if (clean.isEmpty()) {
                                           p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
                                           p.sendMessage(Component.text("Please enter a home name!", NamedTextColor.RED));
@@ -1640,7 +1649,7 @@ jobs:
                                   .inputs(List.of(DialogInput.text("new_home_name", Component.text("Name")).initial("Base").build()))
                                   .build())
                           .type(DialogType.confirmation(createBtn, backBtn)));
-                  player.showDialog(dlg);
+                  safeShowDialog(player, dlg);
               }
 
               // ==================== INTERACTION, PROTECTION & LOGIN UPDATE ALERT ====================
@@ -1714,6 +1723,15 @@ jobs:
               }
 
               // ==================== HELPERS & STORAGE ====================
+
+              private void safeShowDialog(Player player, Dialog dlg) {
+                  try {
+                      player.showDialog(dlg);
+                  } catch (Throwable ex) {
+                      getLogger().warning("Dialog display failed for " + player.getName() + ": " + ex.getMessage());
+                      player.sendMessage(Component.text("✦ Commands: /duel, /teams, /tc, /itemshop, /ah, /sell, /home, /sethome, /ec, /rtp, /tpa, /settings, /updates", GOLD));
+                  }
+              }
 
               private void markPlayerSeenUpdate(UUID uid) {
                   if (seenUpdateVersion.getOrDefault(uid, 0) < updateVersion) {
@@ -1829,6 +1847,6 @@ jobs:
       - name: Upload Plugin JAR
         uses: actions/upload-artifact@v4
         with:
-          name: StrudsGuide-1.1.0
-          path: target/StrudsGuide-1.1.0.jar
+          name: StrudsGuide-1.2.1
+          path: target/StrudsGuide-1.2.1.jar
           if-no-files-found: error
