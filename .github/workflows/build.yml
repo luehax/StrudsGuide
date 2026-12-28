@@ -19,7 +19,7 @@ jobs:
 
           cat << 'EOF' > src/main/resources/plugin.yml
           name: StrudsGuide
-          version: 1.2.2
+          version: 1.2.4
           main: com.strudsen.guide.StrudsGuide
           api-version: '1.21'
           description: "Flashy semi-holographic spawn command and update boards, interactive 3D Guide NPC, and Native Dialog /commands and /updates menus"
@@ -67,7 +67,7 @@ jobs:
               <modelVersion>4.0.0</modelVersion>
               <groupId>com.strudsen</groupId>
               <artifactId>StrudsGuide</artifactId>
-              <version>1.2.2</version>
+              <version>1.2.4</version>
               <packaging>jar</packaging>
               <properties>
                   <maven.compiler.source>21</maven.compiler.source>
@@ -122,6 +122,7 @@ jobs:
           import org.bukkit.Location;
           import org.bukkit.Material;
           import org.bukkit.NamespacedKey;
+          import org.bukkit.OfflinePlayer;
           import org.bukkit.Particle;
           import org.bukkit.Sound;
           import org.bukkit.World;
@@ -152,6 +153,7 @@ jobs:
           import org.bukkit.inventory.ItemStack;
           import org.bukkit.inventory.meta.ItemMeta;
           import org.bukkit.persistence.PersistentDataType;
+          import org.bukkit.plugin.Plugin;
           import org.bukkit.plugin.java.JavaPlugin;
           import org.bukkit.util.Transformation;
           import org.jetbrains.annotations.NotNull;
@@ -161,6 +163,7 @@ jobs:
 
           import java.io.File;
           import java.io.IOException;
+          import java.lang.reflect.Method;
           import java.util.*;
 
           public class StrudsGuide extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
@@ -227,7 +230,7 @@ jobs:
                       new CmdEntry("/sinshop", "Spend Sins on exclusive gear", "amethyst_shard", "sinshop"),
                       new CmdEntry("/daily", "Daily rotating & Mythic Sin Shop", "nether_star", "daily"),
                       new CmdEntry("/bal & /baltop", "Check balances & richest players", "gold_ingot", "baltop"),
-                      new CmdEntry("/pay <player> <amt>", "Send money to another player", "gold_nugget", null),
+                      new CmdEntry("/pay", "Send money to another player", "gold_nugget", "@pay"),
                       new CmdEntry("/sinbal", "Check your exact Sins balance", "amethyst_shard", "sinbal")
               );
 
@@ -288,7 +291,7 @@ jobs:
                   // Lightweight 4-tick animation loop (only animates when players are within 24 blocks!)
                   Bukkit.getScheduler().runTaskTimer(this, this::animateDisplaysTick, 40L, 4L);
 
-                  getLogger().info("StrudsGuide v1.2.2 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
+                  getLogger().info("StrudsGuide v1.2.4 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
               }
 
               @Override
@@ -989,7 +992,7 @@ jobs:
                           ),
                           ActionButton.create(
                                   spriteLabel("emerald", "Economy & Shops", MINT),
-                                  Component.text("/itemshop, /ah, /sell, /order, /sinshop, /daily & /bal"),
+                                  Component.text("/itemshop, /ah, /sell, /order, /sinshop, /daily, /bal & /pay"),
                                   160,
                                   DialogAction.customClick((r, a) -> {
                                       if (a instanceof Player p) {
@@ -1043,11 +1046,13 @@ jobs:
                                   if (a instanceof Player p) {
                                       p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
                                       if ("@tpa".equals(e.runCommand)) {
-                                          openTpaDialog(p, false, "");
+                                          Bukkit.getScheduler().runTask(this, () -> openTpaDialog(p, false, ""));
+                                      } else if ("@pay".equals(e.runCommand)) {
+                                          Bukkit.getScheduler().runTask(this, () -> openPayDialog(p, "", ""));
                                       } else if ("@rtp".equals(e.runCommand)) {
-                                          openRtpDialog(p);
+                                          Bukkit.getScheduler().runTask(this, () -> openRtpDialog(p));
                                       } else if ("@sethome".equals(e.runCommand)) {
-                                          openSetHomeDialog(p);
+                                          Bukkit.getScheduler().runTask(this, () -> openSetHomeDialog(p));
                                       } else if (e.runCommand != null) {
                                           p.closeDialog();
                                           Bukkit.getScheduler().runTask(this, () -> p.performCommand(e.runCommand));
@@ -1154,7 +1159,7 @@ jobs:
                               DialogAction.customClick((r, a) -> {
                                   if (a instanceof Player p) {
                                       p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
-                                      openEditUpdatesDialog(p);
+                                      Bukkit.getScheduler().runTask(this, () -> openEditUpdatesDialog(p));
                                   }
                               }, ClickCallback.Options.builder().uses(1).build())
                       ));
@@ -1177,6 +1182,11 @@ jobs:
                   safeShowDialog(player, dlg);
               }
 
+              private String clampInput(String s, int maxLen) {
+                  if (s == null) return "";
+                  return s.length() <= maxLen ? s : s.substring(0, maxLen);
+              }
+
               // OP In-Game Editor for /updates + Spawn "What's New" Board
               public void openEditUpdatesDialog(Player admin) {
                   if (!admin.isOp() && !admin.hasPermission("strudsguide.admin")) {
@@ -1184,64 +1194,74 @@ jobs:
                       return;
                   }
 
-                  List<DialogInput> inputs = new ArrayList<>();
-                  inputs.add(DialogInput.text("upd_title", Component.text("Title"))
-                          .width(260)
-                          .initial(whatsNewTitle != null ? whatsNewTitle : "Latest Server Updates")
-                          .build());
+                  try {
+                      final int MAX_TITLE_LEN = 64;
+                      final int MAX_LINE_LEN = 200;
 
-                  for (int i = 0; i < 6; i++) {
-                      String existing = i < whatsNewLines.size() ? whatsNewLines.get(i) : "";
-                      inputs.add(DialogInput.text("upd_line_" + (i + 1), Component.text("Line " + (i + 1)))
+                      List<DialogInput> inputs = new ArrayList<>();
+                      String initTitle = clampInput(whatsNewTitle != null ? whatsNewTitle : "Latest Server Updates", MAX_TITLE_LEN);
+                      inputs.add(DialogInput.text("upd_title", Component.text("Title"))
                               .width(260)
-                              .initial(existing)
+                              .maxLength(MAX_TITLE_LEN)
+                              .initial(initTitle)
                               .build());
+
+                      for (int i = 0; i < 6; i++) {
+                          String existing = i < whatsNewLines.size() ? clampInput(whatsNewLines.get(i), MAX_LINE_LEN) : "";
+                          inputs.add(DialogInput.text("upd_line_" + (i + 1), Component.text("Line " + (i + 1)))
+                                  .width(260)
+                                  .maxLength(MAX_LINE_LEN)
+                                  .initial(existing)
+                                  .build());
+                      }
+
+                      List<ActionButton> actions = List.of(
+                              ActionButton.create(
+                                      spriteLabel("emerald", "Save Draft", MINT),
+                                      Component.text("Save changes & refresh spawn board WITHOUT broadcasting yet"),
+                                      150,
+                                      DialogAction.customClick((response, audience) -> {
+                                          if (audience instanceof Player p) {
+                                              applyEditedUpdates(p, response, false);
+                                          }
+                                      }, ClickCallback.Options.builder().uses(1).build())
+                              ),
+                              ActionButton.create(
+                                      spriteLabel("bell", "Save & Push Live!", GOLD),
+                                      Component.text("Save changes, refresh spawn board & announce once to online + missed offline players!"),
+                                      150,
+                                      DialogAction.customClick((response, audience) -> {
+                                          if (audience instanceof Player p) {
+                                              applyEditedUpdates(p, response, true);
+                                          }
+                                      }, ClickCallback.Options.builder().uses(1).build())
+                              )
+                      );
+
+                      ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                              DialogAction.customClick((r, a) -> {
+                                  if (a instanceof Player p) {
+                                      Bukkit.getScheduler().runTask(this, () -> openUpdatesDialog(p));
+                                  }
+                              }, ClickCallback.Options.builder().uses(1).build()));
+
+                      Component hint = Component.text("Edit title & up to 6 lines (use 'Command - Description' or plain text; leave a box blank to remove it):", NamedTextColor.GRAY);
+                      Dialog dlg = Dialog.create(b -> b.empty()
+                              .base(DialogBase.builder(Component.text("Edit Latest Updates", NamedTextColor.WHITE))
+                                      .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                      .body(List.of(DialogBody.plainMessage(hint)))
+                                      .inputs(inputs)
+                                      .build())
+                              .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
+                      safeShowDialog(admin, dlg);
+                  } catch (Throwable ex) {
+                      getLogger().warning("Failed to open Edit Updates dialog: " + ex.getMessage());
+                      admin.sendMessage(Component.text("Could not open Edit Updates menu: " + ex.getMessage(), NamedTextColor.RED));
                   }
-
-                  List<ActionButton> actions = List.of(
-                          ActionButton.create(
-                                  spriteLabel("emerald", "Save Draft", MINT),
-                                  Component.text("Save changes & refresh spawn board WITHOUT broadcasting yet"),
-                                  150,
-                                  DialogAction.customClick((response, audience) -> {
-                                      if (audience instanceof Player p) {
-                                          applyEditedUpdates(p, response, false);
-                                      }
-                                  }, ClickCallback.Options.builder().uses(1).build())
-                          ),
-                          ActionButton.create(
-                                  spriteLabel("bell", "Save & Push Live!", GOLD),
-                                  Component.text("Save changes, refresh spawn board & announce once to online + missed offline players!"),
-                                  150,
-                                  DialogAction.customClick((response, audience) -> {
-                                      if (audience instanceof Player p) {
-                                          applyEditedUpdates(p, response, true);
-                                      }
-                                  }, ClickCallback.Options.builder().uses(1).build())
-                          )
-                  );
-
-                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
-                          DialogAction.customClick((r, a) -> {
-                              if (a instanceof Player p) openUpdatesDialog(p);
-                          }, ClickCallback.Options.builder().uses(1).build()));
-
-                  Component hint = Component.text("Edit title & up to 6 lines (use 'Command - Description' or plain text; leave a box blank to remove it):", NamedTextColor.GRAY);
-                  Dialog dlg = Dialog.create(b -> b.empty()
-                          .base(DialogBase.builder(Component.text("Edit Latest Updates", NamedTextColor.WHITE))
-                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
-                                  .body(List.of(DialogBody.plainMessage(hint)))
-                                  .inputs(inputs)
-                                  .build())
-                          .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
-                  safeShowDialog(admin, dlg);
               }
 
               private void applyEditedUpdates(Player admin, io.papermc.paper.dialog.DialogResponseView response, boolean pushLive) {
                   String newTitle = response.getText("upd_title");
-                  if (newTitle != null && !newTitle.trim().isEmpty()) {
-                      whatsNewTitle = newTitle.trim();
-                  }
                   List<String> edited = new ArrayList<>();
                   for (int i = 1; i <= 6; i++) {
                       String val = response.getText("upd_line_" + i);
@@ -1258,12 +1278,14 @@ jobs:
                       return;
                   }
 
-                  whatsNewLines = edited;
-                  getConfig().set("whats-new-title", whatsNewTitle);
-                  getConfig().set("whats-new-lines", whatsNewLines);
-                  saveConfig();
-
+                  final String finalTitle = (newTitle != null && !newTitle.trim().isEmpty()) ? newTitle.trim() : whatsNewTitle;
                   Bukkit.getScheduler().runTask(this, () -> {
+                      whatsNewTitle = finalTitle;
+                      whatsNewLines = edited;
+                      getConfig().set("whats-new-title", whatsNewTitle);
+                      getConfig().set("whats-new-lines", whatsNewLines);
+                      saveConfig();
+
                       refreshWhatsNewBoard();
                       if (pushLive) {
                           admin.closeDialog();
@@ -1321,6 +1343,308 @@ jobs:
                                   .clickEvent(ClickEvent.runCommand("/commands")))
                           .append(Component.text(" anytime to browse all server commands!", NamedTextColor.GRAY)));
                   p.sendMessage(Component.empty());
+              }
+
+
+              // ==================== BEDROCK-FRIENDLY /PAY & CONFIRMATION DIALOGS ====================
+
+              private long getPlayerEconomyBalance(UUID uuid) {
+                  Plugin eco = Bukkit.getPluginManager().getPlugin("StrudEconomy");
+                  if (eco == null) eco = Bukkit.getPluginManager().getPlugin("DonutEconomy");
+                  if (eco != null && eco.isEnabled()) {
+                      try {
+                          Method m = eco.getClass().getMethod("getBalance", UUID.class);
+                          Object res = m.invoke(eco, uuid);
+                          if (res instanceof Number n) return Math.max(0L, n.longValue());
+                      } catch (Throwable ignored) {}
+                  }
+                  return -1L;
+              }
+
+              private long parsePayAmount(String raw) {
+                  if (raw == null) return -1L;
+                  String s = raw.replace("$", "").replace(",", "").replace("_", "").trim().toUpperCase(Locale.ROOT);
+                  if (s.isEmpty()) return -1L;
+                  double mult = 1.0;
+                  if (s.endsWith("T")) { mult = 1_000_000_000_000.0; s = s.substring(0, s.length() - 1).trim(); }
+                  else if (s.endsWith("B")) { mult = 1_000_000_000.0; s = s.substring(0, s.length() - 1).trim(); }
+                  else if (s.endsWith("M")) { mult = 1_000_000.0; s = s.substring(0, s.length() - 1).trim(); }
+                  else if (s.endsWith("K")) { mult = 1_000.0; s = s.substring(0, s.length() - 1).trim(); }
+                  if (s.isEmpty()) return -1L;
+                  try {
+                      double val = Double.parseDouble(s);
+                      if (Double.isNaN(val) || Double.isInfinite(val) || val <= 0.0) return -1L;
+                      double scaled = Math.floor(val * mult);
+                      if (scaled < 1.0 || scaled > (double) Long.MAX_VALUE) return -1L;
+                      return (long) scaled;
+                  } catch (NumberFormatException ex) {
+                      return -1L;
+                  }
+              }
+
+              private String formatPayMoney(long amount) {
+                  if (amount >= 1_000_000_000_000L) return "$" + trimPayDec(amount / 1_000_000_000_000.0) + "T";
+                  if (amount >= 1_000_000_000L) return "$" + trimPayDec(amount / 1_000_000_000.0) + "B";
+                  if (amount >= 1_000_000L) return "$" + trimPayDec(amount / 1_000_000.0) + "M";
+                  if (amount >= 1_000L) return "$" + trimPayDec(amount / 1_000.0) + "K";
+                  return "$" + amount;
+              }
+
+              private String trimPayDec(double d) {
+                  String s = String.format(Locale.US, "%.2f", d);
+                  while (s.contains(".") && (s.endsWith("0") || s.endsWith("."))) {
+                      s = s.substring(0, s.length() - 1);
+                  }
+                  return s;
+              }
+
+              private String resolvePayTargetName(String rawQuery, Player sender) {
+                  if (rawQuery == null || rawQuery.isBlank()) return null;
+                  String trimmed = rawQuery.trim();
+                  Player matchedOnline = findClosestOnlinePlayer(trimmed, sender);
+                  if (matchedOnline != null) {
+                      return matchedOnline.getName();
+                  }
+                  // Also allow paying a known cached offline player by exact name
+                  OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(trimmed);
+                  if (cached != null && cached.getName() != null && !cached.getUniqueId().equals(sender.getUniqueId())) {
+                      return cached.getName();
+                  }
+                  return null;
+              }
+
+              public void openPayDialog(Player player, String initialName, String initialAmount) {
+                  long bal = getPlayerEconomyBalance(player.getUniqueId());
+                  List<DialogBody> body = new ArrayList<>();
+                  if (bal >= 0L) {
+                      body.add(DialogBody.plainMessage(
+                              Component.text("Your Balance: ", NamedTextColor.GRAY)
+                                      .append(Component.text(formatPayMoney(bal), MINT, TextDecoration.BOLD))
+                      ));
+                  }
+                  body.add(DialogBody.plainMessage(
+                          Component.text("Enter a player name (typos auto-match!) and amount (supports K, M, B, T), or tap Pick Online Player:", NamedTextColor.GRAY)
+                  ));
+
+                  List<ActionButton> actions = new ArrayList<>();
+                  actions.add(ActionButton.create(
+                          spriteLabel("emerald", "Review & Pay", NamedTextColor.GREEN),
+                          Component.text("Preview & confirm before sending your money"),
+                          150,
+                          DialogAction.customClick((response, audience) -> {
+                              if (audience instanceof Player p) {
+                                  String typedPlayer = response.getText("pay_player");
+                                  String typedAmt = response.getText("pay_amount");
+                                  String safePlayer = typedPlayer != null ? typedPlayer.trim() : "";
+                                  String safeAmt = typedAmt != null ? typedAmt.trim() : "";
+                                  Bukkit.getScheduler().runTask(this, () -> {
+                                      if (safePlayer.isEmpty()) {
+                                          openPayPlayerPickerDialog(p, safeAmt);
+                                          return;
+                                      }
+                                      String resolvedName = resolvePayTargetName(safePlayer, p);
+                                      if (resolvedName == null) {
+                                          p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                                          p.sendMessage(Component.text("No player found close to '" + safePlayer + "'. Pick an online player below!", NamedTextColor.RED));
+                                          openPayPlayerPickerDialog(p, safeAmt);
+                                          return;
+                                      }
+                                      long parsed = parsePayAmount(safeAmt);
+                                      if (parsed <= 0L) {
+                                          p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                                          p.sendMessage(Component.text("Enter a valid amount (examples: 500, 10k, 2.5m, 1b) or tap a quick amount button!", NamedTextColor.RED));
+                                          openPayDialog(p, resolvedName, safeAmt);
+                                          return;
+                                      }
+                                      openPayConfirmDialog(p, resolvedName, safePlayer, parsed, safeAmt);
+                                  });
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  ));
+
+                  actions.add(ActionButton.create(
+                          spriteLabel("golden_helmet", "Pick Online Player", NamedTextColor.YELLOW),
+                          Component.text("Tap any online player — no typing needed (Bedrock friendly!)"),
+                          150,
+                          DialogAction.customClick((response, audience) -> {
+                              if (audience instanceof Player p) {
+                                  String typedAmt = response.getText("pay_amount");
+                                  String safeAmt = typedAmt != null ? typedAmt.trim() : "";
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                                  Bukkit.getScheduler().runTask(this, () -> openPayPlayerPickerDialog(p, safeAmt));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  ));
+
+                  // Quick-tap amount buttons for effortless Bedrock payments (preserves typed player name!)
+                  for (String preset : List.of("10K", "100K", "1M", "10M")) {
+                      actions.add(ActionButton.create(
+                              spriteLabel("gold_nugget", "Set $" + preset, GOLD),
+                              Component.text("Quick-fill $" + preset + " into the Amount box"),
+                              150,
+                              DialogAction.customClick((response, audience) -> {
+                                  if (audience instanceof Player p) {
+                                      String typedPlayer = response.getText("pay_player");
+                                      String safePlayer = typedPlayer != null ? typedPlayer.trim() : "";
+                                      p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
+                                      Bukkit.getScheduler().runTask(this, () -> openPayDialog(p, safePlayer, preset));
+                                  }
+                              }, ClickCallback.Options.builder().uses(1).build())
+                      ));
+                  }
+
+                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+                                  Bukkit.getScheduler().runTask(this, () -> openCategoryDialog(p, BoardType.ECONOMY));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  List<DialogInput> inputs = List.of(
+                          DialogInput.text("pay_player", Component.text("Player Name"))
+                                  .width(240)
+                                  .maxLength(32)
+                                  .initial(clampInput(initialName, 32))
+                                  .build(),
+                          DialogInput.text("pay_amount", Component.text("Amount (e.g. 10k, 1.5m)"))
+                                  .width(240)
+                                  .maxLength(32)
+                                  .initial(clampInput(initialAmount, 32))
+                                  .build()
+                  );
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(Component.text("Send Payment (/pay)", NamedTextColor.WHITE))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(body)
+                                  .inputs(inputs)
+                                  .build())
+                          .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
+                  safeShowDialog(player, dlg);
+              }
+
+              public void openPayPlayerPickerDialog(Player player, String currentAmount) {
+                  List<ActionButton> buttons = new ArrayList<>();
+                  buttons.add(ActionButton.create(
+                          spriteLabel("writable_book", "Type Name & Amount", NamedTextColor.LIGHT_PURPLE),
+                          Component.text("Go back to type a player name or custom amount"),
+                          155,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
+                                  Bukkit.getScheduler().runTask(this, () -> openPayDialog(p, "", currentAmount));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  ));
+
+                  int count = 0;
+                  long preParsedAmt = parsePayAmount(currentAmount);
+                  for (Player target : Bukkit.getOnlinePlayers()) {
+                      if (target.equals(player) || !player.canSee(target)) continue;
+                      String tName = target.getName();
+                      buttons.add(ActionButton.create(
+                              spriteLabel("gold_nugget", tName, NamedTextColor.GREEN),
+                              Component.text(preParsedAmt > 0L
+                                      ? ("Tap to review paying " + formatPayMoney(preParsedAmt) + " to " + tName)
+                                      : ("Tap to choose " + tName + " and pick an amount")),
+                              155,
+                              DialogAction.customClick((r, a) -> {
+                                  if (a instanceof Player p) {
+                                      p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
+                                      if (preParsedAmt > 0L) {
+                                          Bukkit.getScheduler().runTask(this, () -> openPayConfirmDialog(p, tName, tName, preParsedAmt, currentAmount));
+                                      } else {
+                                          Bukkit.getScheduler().runTask(this, () -> openPayDialog(p, tName, currentAmount));
+                                      }
+                                  }
+                              }, ClickCallback.Options.builder().uses(1).build())
+                      ));
+                      count++;
+                      if (count >= 30) break;
+                  }
+
+                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  Bukkit.getScheduler().runTask(this, () -> openPayDialog(p, "", currentAmount));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  Component subtitle = count == 0
+                          ? Component.text("No other players are currently online.", NamedTextColor.RED)
+                          : Component.text(preParsedAmt > 0L
+                                  ? ("Tap a player below to review paying them " + formatPayMoney(preParsedAmt) + ":")
+                                  : "Tap any player below to pay them:", NamedTextColor.GRAY);
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(Component.text("Select Player to Pay", NamedTextColor.WHITE))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(List.of(DialogBody.plainMessage(subtitle)))
+                                  .build())
+                          .type(DialogType.multiAction(buttons).exitAction(backBtn).columns(2).build()));
+                  safeShowDialog(player, dlg);
+              }
+
+              public void openPayConfirmDialog(Player player, String targetName, String typedOriginal, long amount, String rawAmount) {
+                  long bal = getPlayerEconomyBalance(player.getUniqueId());
+                  boolean insufficient = (bal >= 0L && bal < amount);
+
+                  List<DialogBody> bodies = new ArrayList<>();
+                  Component recipientLine = Component.text("Recipient: ", NamedTextColor.GRAY)
+                          .append(Component.text(targetName, GOLD, TextDecoration.BOLD));
+                  if (typedOriginal != null && !typedOriginal.isEmpty() && !typedOriginal.equalsIgnoreCase(targetName)) {
+                      recipientLine = recipientLine.append(Component.text(" (matched from \"" + typedOriginal + "\")", NamedTextColor.DARK_GRAY));
+                  }
+                  bodies.add(DialogBody.plainMessage(recipientLine));
+                  bodies.add(DialogBody.plainMessage(
+                          Component.text("Amount: ", NamedTextColor.GRAY)
+                                  .append(Component.text(formatPayMoney(amount), MINT, TextDecoration.BOLD))
+                                  .append(Component.text(" ($" + String.format(Locale.US, "%,d", amount) + ")", NamedTextColor.DARK_GRAY))
+                  ));
+                  if (bal >= 0L) {
+                      bodies.add(DialogBody.plainMessage(
+                              Component.text("Your Balance: ", NamedTextColor.GRAY)
+                                      .append(Component.text(formatPayMoney(bal), insufficient ? NamedTextColor.RED : NamedTextColor.WHITE, TextDecoration.BOLD))
+                      ));
+                  }
+                  if (insufficient) {
+                      bodies.add(DialogBody.plainMessage(
+                              Component.text("Warning: You don't have enough money for this payment!", NamedTextColor.RED, TextDecoration.BOLD)
+                      ));
+                  }
+
+                  ActionButton confirmBtn = ActionButton.create(
+                          spriteLabel("emerald", "Confirm Pay", NamedTextColor.GREEN),
+                          Component.text("Send " + formatPayMoney(amount) + " to " + targetName),
+                          155,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.closeDialog();
+                                  Bukkit.getScheduler().runTask(this, () -> p.performCommand("pay " + targetName + " " + amount));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  );
+
+                  ActionButton backBtn = ActionButton.create(
+                          Component.text("Cancel / Edit", NamedTextColor.RED),
+                          Component.text("Go back and change the player or amount"),
+                          155,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+                                  Bukkit.getScheduler().runTask(this, () -> openPayDialog(p, targetName, rawAmount));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  );
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(Component.text("Confirm Payment", NamedTextColor.WHITE))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(bodies)
+                                  .build())
+                          .type(DialogType.confirmation(confirmBtn, backBtn)));
+                  safeShowDialog(player, dlg);
               }
 
               // ==================== BEDROCK-FRIENDLY /TPA, /RTP & /SETHOME DIALOGS ====================
@@ -1404,7 +1728,8 @@ jobs:
                                   .body(body)
                                   .inputs(List.of(DialogInput.text("tpa_player", Component.text("Player Name"))
                                           .width(240)
-                                          .initial(initialName != null ? initialName : "")
+                                          .maxLength(32)
+                                          .initial(clampInput(initialName, 32))
                                           .build()))
                                   .build())
                           .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
@@ -1646,7 +1971,7 @@ jobs:
                           .base(DialogBase.builder(Component.text("New Home Name", NamedTextColor.WHITE))
                                   .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
                                   .body(List.of(DialogBody.plainMessage(Component.text("Enter a name for your new home:", NamedTextColor.GRAY))))
-                                  .inputs(List.of(DialogInput.text("new_home_name", Component.text("Name")).initial("Base").build()))
+                                  .inputs(List.of(DialogInput.text("new_home_name", Component.text("Name")).maxLength(32).initial("Base").build()))
                                   .build())
                           .type(DialogType.confirmation(createBtn, backBtn)));
                   safeShowDialog(player, dlg);
@@ -1847,6 +2172,6 @@ jobs:
       - name: Upload Plugin JAR
         uses: actions/upload-artifact@v4
         with:
-          name: StrudsGuide-1.2.2
-          path: target/StrudsGuide-1.2.2.jar
+          name: StrudsGuide-1.2.4
+          path: target/StrudsGuide-1.2.4.jar
           if-no-files-found: error
