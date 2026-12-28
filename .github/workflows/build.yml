@@ -19,7 +19,7 @@ jobs:
 
           cat << 'EOF' > src/main/resources/plugin.yml
           name: StrudsGuide
-          version: 1.0.0
+          version: 1.1.0
           main: com.strudsen.guide.StrudsGuide
           api-version: '1.21'
           description: Flashy semi-holographic spawn command & update boards, interactive 3D Steve Guide NPC, and Native Dialog /commands & /updates menus
@@ -29,9 +29,9 @@ jobs:
               usage: /commands
               aliases: [cmds, cmdlist, guidebook]
             updates:
-              description: View the latest StrudSMP server updates
-              usage: /updates
-              aliases: [whatsnew, changelog]
+              description: View the latest StrudSMP server updates (OP: /update live | /update edit)
+              usage: /updates [live|edit]
+              aliases: [update, whatsnew, changelog]
             guide:
               description: Admin command to place and manage spawn holographic boards and the 3D Steve NPC
               usage: /guide <setup|setboard|setnpc|npcskin|remove|list|reload>
@@ -43,8 +43,8 @@ jobs:
           EOF
 
           cat << 'EOF' > src/main/resources/config.yml
-          # Bump update-version whenever you edit whats-new-lines so players get a fresh one-time login alert!
-          update-version: 1
+          # Managed automatically by /update live (0 = no live broadcast yet; increments each time OP pushes an update live!)
+          update-version: 0
           auto-open-dialog-on-new-update: false
           board-scale: 1.05
           npc-skin: "steve"
@@ -66,7 +66,7 @@ jobs:
               <modelVersion>4.0.0</modelVersion>
               <groupId>com.strudsen</groupId>
               <artifactId>StrudsGuide</artifactId>
-              <version>1.0.0</version>
+              <version>1.1.0</version>
               <packaging>jar</packaging>
               <properties>
                   <maven.compiler.source>21</maven.compiler.source>
@@ -108,6 +108,7 @@ jobs:
           import io.papermc.paper.registry.data.dialog.DialogBase;
           import io.papermc.paper.registry.data.dialog.action.DialogAction;
           import io.papermc.paper.registry.data.dialog.body.DialogBody;
+          import io.papermc.paper.registry.data.dialog.input.DialogInput;
           import io.papermc.paper.registry.data.dialog.type.DialogType;
           import net.kyori.adventure.text.Component;
           import net.kyori.adventure.text.event.ClickCallback;
@@ -230,11 +231,11 @@ jobs:
               );
 
               private static final List<CmdEntry> WORLD_COMMANDS = List.of(
-                      new CmdEntry("/home & /homes", "Open Homes GUI or teleport home", "lantern", "homes"),
-                      new CmdEntry("/sethome <name>", "Save a new home at your spot", "red_dye", null),
-                      new CmdEntry("/ec & /echest", "Open your Ender Chest anywhere", "ender_eye", "ec"),
-                      new CmdEntry("/rtp [world]", "Random TP (overworld / nether / end)", "ender_pearl", "rtp"),
-                      new CmdEntry("/tpa & /tpahere", "Send teleport requests to players", "feather", null),
+                      new CmdEntry("/home", "Open Homes GUI or teleport home", "lantern", "home"),
+                      new CmdEntry("/sethome", "Set a new home right at your spot", "red_dye", "@sethome"),
+                      new CmdEntry("/ec", "Open your Ender Chest anywhere", "ender_eye", "ec"),
+                      new CmdEntry("/rtp", "Random TP (Overworld / Nether / End)", "ender_pearl", "@rtp"),
+                      new CmdEntry("/tpa & /tpahere", "Send teleport requests to players", "feather", "@tpa"),
                       new CmdEntry("/settings", "Customize scoreboard, requests & mobs", "iron_pickaxe", "settings"),
                       new CmdEntry("/afk", "Toggle AFK mode to earn passive Sins", "bell", "afk"),
                       new CmdEntry("/friends", "Manage your friends list", "pink_dye", "friends")
@@ -250,7 +251,7 @@ jobs:
               private final Map<UUID, Integer> seenUpdateVersion = new HashMap<>();
               private final Map<UUID, Long> clickCooldownMs = new HashMap<>();
 
-              private int updateVersion = 1;
+              private int updateVersion = 0;
               private boolean autoOpenOnUpdate = false;
               private float boardScale = 1.05f;
               private String npcSkin = "steve";
@@ -286,7 +287,7 @@ jobs:
                   // Lightweight 4-tick animation loop (only animates when players are within 24 blocks!)
                   Bukkit.getScheduler().runTaskTimer(this, this::animateDisplaysTick, 40L, 4L);
 
-                  getLogger().info("StrudsGuide v1.0.0 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
+                  getLogger().info("StrudsGuide v1.1.0 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
               }
 
               @Override
@@ -297,7 +298,7 @@ jobs:
 
               private void loadSettingsFromConfig() {
                   reloadConfig();
-                  updateVersion = Math.max(1, getConfig().getInt("update-version", 1));
+                  updateVersion = Math.max(0, getConfig().getInt("update-version", 0));
                   autoOpenOnUpdate = getConfig().getBoolean("auto-open-dialog-on-new-update", false);
                   // Keep strictly >= 1.05 so Geyser Bedrock players always see TextDisplay holograms cleanly!
                   boardScale = (float) Math.max(1.05, Math.min(2.5, getConfig().getDouble("board-scale", 1.05)));
@@ -328,6 +329,26 @@ jobs:
                       return true;
                   }
                   if (cmd.equals("updates")) {
+                      if (args.length >= 1) {
+                          String subUpd = args[0].toLowerCase(Locale.ROOT);
+                          if (subUpd.equals("live") || subUpd.equals("announce") || subUpd.equals("publish")) {
+                              if (!sender.hasPermission("strudsguide.admin")) {
+                                  sender.sendMessage(Component.text("No permission.", NamedTextColor.RED));
+                                  return true;
+                              }
+                              publishUpdateLive(sender);
+                              return true;
+                          }
+                          if (subUpd.equals("edit")) {
+                              if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
+                              if (!p.hasPermission("strudsguide.admin")) {
+                                  p.sendMessage(Component.text("No permission.", NamedTextColor.RED));
+                                  return true;
+                              }
+                              openEditUpdatesDialog(p);
+                              return true;
+                          }
+                      }
                       if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
                       markPlayerSeenUpdate(p.getUniqueId());
                       openUpdatesDialog(p);
@@ -451,10 +472,23 @@ jobs:
                   s.sendMessage(Component.text("/guide npcskin <steve|player>", GOLD).append(Component.text(" — Change 3D NPC skin live", NamedTextColor.GRAY)));
                   s.sendMessage(Component.text("/guide remove <board|npc|all>", GOLD).append(Component.text(" — Remove boards or NPC", NamedTextColor.GRAY)));
                   s.sendMessage(Component.text("/guide reload", GOLD).append(Component.text(" — Refresh boards after editing config.yml", NamedTextColor.GRAY)));
+                  s.sendMessage(Component.text("/update live", GOLD).append(Component.text(" — Push latest /updates live (1x online + missed-only on join)", NamedTextColor.GRAY)));
+                  s.sendMessage(Component.text("/update edit", GOLD).append(Component.text(" — Edit Latest Server Updates lines in-game", NamedTextColor.GRAY)));
               }
 
               @Override
               public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String alias, @NotNull String[] args) {
+                  if (command.getName().equalsIgnoreCase("updates")) {
+                      if (args.length == 1 && sender.hasPermission("strudsguide.admin")) {
+                          String pref = args[0].toLowerCase(Locale.ROOT);
+                          List<String> out = new ArrayList<>();
+                          for (String opt : List.of("live", "edit")) {
+                              if (opt.startsWith(pref)) out.add(opt);
+                          }
+                          return out;
+                      }
+                      return Collections.emptyList();
+                  }
                   if (!command.getName().equalsIgnoreCase("guide") || !sender.hasPermission("strudsguide.admin")) {
                       return Collections.emptyList();
                   }
@@ -774,12 +808,12 @@ jobs:
 
                   if (bt == BoardType.WHATSNEW) {
                       for (String line : whatsNewLines) {
-                          String[] split = line.split("—", 2);
-                          if (split.length == 2) {
+                          String[] split = splitUpdateLine(line);
+                          if (split != null) {
                               b.append(Component.text("▸ ", BRIGHT_PINK, TextDecoration.BOLD))
-                                      .append(Component.text(split[0].trim(), GOLD, TextDecoration.BOLD))
+                                      .append(Component.text(split[0], GOLD, TextDecoration.BOLD))
                                       .append(Component.text(" — ", NamedTextColor.DARK_GRAY))
-                                      .append(Component.text(split[1].trim() + "\n", SLATE));
+                                      .append(Component.text(split[1] + "\n", SLATE));
                           } else {
                               b.append(Component.text("▸ ", BRIGHT_PINK, TextDecoration.BOLD))
                                       .append(Component.text(line + "\n", SLATE));
@@ -957,7 +991,7 @@ jobs:
                           ),
                           ActionButton.create(
                                   spriteLabel("ender_pearl", "World, Homes & Utility", CYAN),
-                                  Component.text("/home, /homes, /ec, /echest, /rtp, /tpa, /settings & /afk"),
+                                  Component.text("/home, /sethome, /ec, /rtp, /tpa, /tpahere, /settings & /afk"),
                                   160,
                                   DialogAction.customClick((r, a) -> {
                                       if (a instanceof Player p) {
@@ -992,14 +1026,24 @@ jobs:
                   List<ActionButton> buttons = new ArrayList<>();
                   for (CmdEntry e : cmds) {
                       Component label = spriteLabel(e.sprite, e.command, GOLD);
-                      Component tooltip = Component.text(e.description + (e.runCommand != null ? " (Click to run!)" : ""), NamedTextColor.GRAY);
+                      boolean isMenuAction = e.runCommand != null && e.runCommand.startsWith("@");
+                      String hint = isMenuAction ? " (Click to open menu!)" : (e.runCommand != null ? " (Click to run!)" : "");
+                      Component tooltip = Component.text(e.description + hint, NamedTextColor.GRAY);
                       buttons.add(ActionButton.create(label, tooltip, 165,
                               DialogAction.customClick((r, a) -> {
                                   if (a instanceof Player p) {
-                                      p.closeDialog();
-                                      if (e.runCommand != null) {
+                                      p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                                      if ("@tpa".equals(e.runCommand)) {
+                                          openTpaDialog(p, false, "");
+                                      } else if ("@rtp".equals(e.runCommand)) {
+                                          openRtpDialog(p);
+                                      } else if ("@sethome".equals(e.runCommand)) {
+                                          openSetHomeDialog(p);
+                                      } else if (e.runCommand != null) {
+                                          p.closeDialog();
                                           Bukkit.getScheduler().runTask(this, () -> p.performCommand(e.runCommand));
                                       } else {
+                                          p.closeDialog();
                                           p.sendMessage(Component.text("✦ Usage: ", DARK_PINK, TextDecoration.BOLD)
                                                   .append(Component.text(e.command, GOLD, TextDecoration.BOLD))
                                                   .append(Component.text(" — " + e.description, NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false)));
@@ -1025,16 +1069,29 @@ jobs:
                   player.showDialog(dlg);
               }
 
+              private String[] splitUpdateLine(String line) {
+                  if (line == null) return null;
+                  int em = line.indexOf('—');
+                  if (em > 0) {
+                      return new String[]{line.substring(0, em).trim(), line.substring(em + 1).trim()};
+                  }
+                  int dash = line.indexOf(" - ");
+                  if (dash > 0) {
+                      return new String[]{line.substring(0, dash).trim(), line.substring(dash + 3).trim()};
+                  }
+                  return null;
+              }
+
               public void openUpdatesDialog(Player player) {
                   List<DialogBody> bodies = new ArrayList<>();
                   for (String line : whatsNewLines) {
-                      String[] split = line.split("—", 2);
-                      if (split.length == 2) {
+                      String[] split = splitUpdateLine(line);
+                      if (split != null) {
                           bodies.add(DialogBody.plainMessage(
                                   Component.text("✦ ", BRIGHT_PINK, TextDecoration.BOLD)
-                                          .append(Component.text(split[0].trim(), GOLD, TextDecoration.BOLD))
+                                          .append(Component.text(split[0], GOLD, TextDecoration.BOLD))
                                           .append(Component.text(" — ", NamedTextColor.DARK_GRAY))
-                                          .append(Component.text(split[1].trim(), SLATE))
+                                          .append(Component.text(split[1], SLATE))
                           ));
                       } else {
                           bodies.add(DialogBody.plainMessage(
@@ -1044,32 +1101,57 @@ jobs:
                       }
                   }
 
-                  List<ActionButton> actions = List.of(
-                          ActionButton.create(
-                                  spriteLabel("netherite_sword", "Try /duel", NamedTextColor.GREEN),
-                                  Component.text("Open the 1v1 Duels GUI"),
-                                  145,
-                                  DialogAction.customClick((r, a) -> {
-                                      if (a instanceof Player p) {
-                                          p.closeDialog();
-                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand("duel"));
-                                      }
-                                  }, ClickCallback.Options.builder().uses(1).build())
-                          ),
-                          ActionButton.create(
-                                  spriteLabel("golden_helmet", "Try /teams", CYAN),
-                                  Component.text("Open the Teams GUI"),
-                                  145,
-                                  DialogAction.customClick((r, a) -> {
-                                      if (a instanceof Player p) {
-                                          p.closeDialog();
-                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand("teams"));
-                                      }
-                                  }, ClickCallback.Options.builder().uses(1).build())
-                          )
-                  );
+                  List<ActionButton> actions = new ArrayList<>();
+                  actions.add(ActionButton.create(
+                          spriteLabel("netherite_sword", "Try /duel", NamedTextColor.GREEN),
+                          Component.text("Open the 1v1 Duels GUI"),
+                          150,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.closeDialog();
+                                  Bukkit.getScheduler().runTask(this, () -> p.performCommand("duel"));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  ));
+                  actions.add(ActionButton.create(
+                          spriteLabel("golden_helmet", "Try /teams", CYAN),
+                          Component.text("Open the Teams GUI"),
+                          150,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.closeDialog();
+                                  Bukkit.getScheduler().runTask(this, () -> p.performCommand("teams"));
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  ));
 
-                  ActionButton backBtn = ActionButton.create(Component.text("All Commands", NamedTextColor.YELLOW), null, 145,
+                  // OP-only bottom row: Push Live (bottom-left) & Edit Updates (bottom-right!)
+                  if (player.isOp() || player.hasPermission("strudsguide.admin")) {
+                      actions.add(ActionButton.create(
+                              spriteLabel("bell", "Push Update Live", GOLD),
+                              Component.text("Announce this update once to online players & anyone who logs in next (/update live)"),
+                              150,
+                              DialogAction.customClick((r, a) -> {
+                                  if (a instanceof Player p) {
+                                      p.closeDialog();
+                                      Bukkit.getScheduler().runTask(this, () -> publishUpdateLive(p));
+                                  }
+                              }, ClickCallback.Options.builder().uses(1).build())
+                      ));
+                      actions.add(ActionButton.create(
+                              spriteLabel("writable_book", "Edit Updates", BRIGHT_PINK),
+                              Component.text("OP: Edit the Latest Server Updates title & lines right in-game!"),
+                              150,
+                              DialogAction.customClick((r, a) -> {
+                                  if (a instanceof Player p) {
+                                      p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
+                                      openEditUpdatesDialog(p);
+                                  }
+                              }, ClickCallback.Options.builder().uses(1).build())
+                      ));
+                  }
+
+                  ActionButton backBtn = ActionButton.create(Component.text("All Commands", NamedTextColor.YELLOW), null, 150,
                           DialogAction.customClick((r, a) -> {
                               if (a instanceof Player p) {
                                   p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
@@ -1083,6 +1165,481 @@ jobs:
                                   .body(bodies)
                                   .build())
                           .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
+                  player.showDialog(dlg);
+              }
+
+              // OP In-Game Editor for /updates + Spawn "What's New" Board
+              public void openEditUpdatesDialog(Player admin) {
+                  if (!admin.isOp() && !admin.hasPermission("strudsguide.admin")) {
+                      admin.sendMessage(Component.text("No permission.", NamedTextColor.RED));
+                      return;
+                  }
+
+                  List<DialogInput> inputs = new ArrayList<>();
+                  inputs.add(DialogInput.text("upd_title", Component.text("Title"))
+                          .width(260)
+                          .initial(whatsNewTitle != null ? whatsNewTitle : "Latest Server Updates")
+                          .build());
+
+                  for (int i = 0; i < 6; i++) {
+                      String existing = i < whatsNewLines.size() ? whatsNewLines.get(i) : "";
+                      inputs.add(DialogInput.text("upd_line_" + (i + 1), Component.text("Line " + (i + 1)))
+                              .width(260)
+                              .initial(existing)
+                              .build());
+                  }
+
+                  List<ActionButton> actions = List.of(
+                          ActionButton.create(
+                                  spriteLabel("emerald", "Save Draft", MINT),
+                                  Component.text("Save changes & refresh spawn board WITHOUT broadcasting yet"),
+                                  150,
+                                  DialogAction.customClick((response, audience) -> {
+                                      if (audience instanceof Player p) {
+                                          applyEditedUpdates(p, response, false);
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("bell", "Save & Push Live!", GOLD),
+                                  Component.text("Save changes, refresh spawn board & announce once to online + missed offline players!"),
+                                  150,
+                                  DialogAction.customClick((response, audience) -> {
+                                      if (audience instanceof Player p) {
+                                          applyEditedUpdates(p, response, true);
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          )
+                  );
+
+                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) openUpdatesDialog(p);
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  Component hint = Component.text("Edit title & up to 6 lines (use 'Command - Description' or plain text; leave a box blank to remove it):", NamedTextColor.GRAY);
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(gradientText("Edit Latest Updates", 0xFF4FA3, 0xFBBF24, true))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(List.of(DialogBody.plainMessage(hint)))
+                                  .inputs(inputs)
+                                  .build())
+                          .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
+                  admin.showDialog(dlg);
+              }
+
+              private void applyEditedUpdates(Player admin, io.papermc.paper.dialog.DialogResponseView response, boolean pushLive) {
+                  String newTitle = response.getText("upd_title");
+                  if (newTitle != null && !newTitle.trim().isEmpty()) {
+                      whatsNewTitle = newTitle.trim();
+                  }
+                  List<String> edited = new ArrayList<>();
+                  for (int i = 1; i <= 6; i++) {
+                      String val = response.getText("upd_line_" + i);
+                      if (val != null && !val.trim().isEmpty()) {
+                          edited.add(val.trim());
+                      }
+                  }
+                  if (edited.isEmpty()) {
+                      Bukkit.getScheduler().runTask(this, () -> {
+                          admin.playSound(admin.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                          admin.sendMessage(Component.text("Please enter at least 1 update line!", NamedTextColor.RED));
+                          openEditUpdatesDialog(admin);
+                      });
+                      return;
+                  }
+
+                  whatsNewLines = edited;
+                  getConfig().set("whats-new-title", whatsNewTitle);
+                  getConfig().set("whats-new-lines", whatsNewLines);
+                  saveConfig();
+
+                  Bukkit.getScheduler().runTask(this, () -> {
+                      refreshWhatsNewBoard();
+                      if (pushLive) {
+                          admin.closeDialog();
+                          publishUpdateLive(admin);
+                      } else {
+                          admin.playSound(admin.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
+                          admin.sendMessage(Component.text("✦ Saved updates draft & refreshed the spawn board! Run ", MINT)
+                                  .append(Component.text("/update live", GOLD, TextDecoration.BOLD))
+                                  .append(Component.text(" whenever you're ready to announce it.", MINT)));
+                          openUpdatesDialog(admin);
+                      }
+                  });
+              }
+
+              private void refreshWhatsNewBoard() {
+                  Location loc = boardLocations.get(BoardType.WHATSNEW);
+                  if (loc != null && loc.getWorld() != null) {
+                      loc.getWorld().getChunkAtAsync(loc.getBlockX() >> 4, loc.getBlockZ() >> 4, true).thenRun(() ->
+                              Bukkit.getScheduler().runTask(this, () -> spawnBoardAt(BoardType.WHATSNEW, loc))
+                      );
+                  }
+              }
+
+              private void publishUpdateLive(CommandSender announcer) {
+                  updateVersion++;
+                  getConfig().set("update-version", updateVersion);
+                  saveConfig();
+                  refreshWhatsNewBoard();
+
+                  int onlineCount = 0;
+                  for (Player pl : Bukkit.getOnlinePlayers()) {
+                      sendUpdateAnnouncement(pl);
+                      seenUpdateVersion.put(pl.getUniqueId(), updateVersion);
+                      onlineCount++;
+                      if (autoOpenOnUpdate) {
+                          openUpdatesDialog(pl);
+                      }
+                  }
+                  Bukkit.getScheduler().runTaskAsynchronously(this, this::saveSeenToDisk);
+
+                  announcer.sendMessage(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
+                          .append(Component.text("Update #" + updateVersion + " is LIVE! ", GOLD, TextDecoration.BOLD))
+                          .append(Component.text("Announced to " + onlineCount + " online player(s); offline players will see it once when they next join.", MINT)));
+              }
+
+              private void sendUpdateAnnouncement(Player p) {
+                  p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.7f, 1.3f);
+                  p.sendMessage(Component.empty());
+                  p.sendMessage(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
+                          .append(gradientText("NEW STRUDSMP UPDATES LIVE!", 0xFF4FA3, 0xFBBF24, true))
+                          .append(Component.text("  [Click to View /updates]", CYAN, TextDecoration.BOLD)
+                                  .clickEvent(ClickEvent.runCommand("/updates"))));
+                  p.sendMessage(Component.text("  Use ", NamedTextColor.GRAY)
+                          .append(Component.text("/commands", GOLD, TextDecoration.BOLD)
+                                  .clickEvent(ClickEvent.runCommand("/commands")))
+                          .append(Component.text(" anytime to browse all server commands!", NamedTextColor.GRAY)));
+                  p.sendMessage(Component.empty());
+              }
+
+              // ==================== BEDROCK-FRIENDLY /TPA, /RTP & /SETHOME DIALOGS ====================
+
+              public void openTpaDialog(Player player, boolean isHere, String initialName) {
+                  String modeCmd = isHere ? "/tpahere" : "/tpa";
+                  String modeDesc = isHere
+                          ? "/tpahere — Ask a player to teleport TO YOU"
+                          : "/tpa — Ask to teleport TO a player";
+
+                  List<ActionButton> actions = List.of(
+                          ActionButton.create(
+                                  spriteLabel("ender_pearl", "Send " + modeCmd, NamedTextColor.GREEN),
+                                  Component.text("Send " + modeCmd + " (auto-guesses the closest online player if misspelled!)"),
+                                  150,
+                                  DialogAction.customClick((response, audience) -> {
+                                      if (audience instanceof Player p) {
+                                          String typed = response.getText("tpa_player");
+                                          Bukkit.getScheduler().runTask(this, () -> {
+                                              if (typed == null || typed.trim().isEmpty()) {
+                                                  openTpaPlayerPickerDialog(p, isHere);
+                                                  return;
+                                              }
+                                              Player matched = findClosestOnlinePlayer(typed.trim(), p);
+                                              if (matched == null) {
+                                                  p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                                                  p.sendMessage(Component.text("No online player found close to '" + typed.trim() + "'. Pick from the list instead!", NamedTextColor.RED));
+                                                  openTpaPlayerPickerDialog(p, isHere);
+                                                  return;
+                                              }
+                                              p.closeDialog();
+                                              if (!matched.getName().equalsIgnoreCase(typed.trim())) {
+                                                  p.sendMessage(Component.text("✦ Closest match: ", DARK_PINK, TextDecoration.BOLD)
+                                                          .append(Component.text(typed.trim(), NamedTextColor.GRAY))
+                                                          .append(Component.text(" → ", NamedTextColor.DARK_GRAY))
+                                                          .append(Component.text(matched.getName(), GOLD, TextDecoration.BOLD)));
+                                              }
+                                              p.performCommand((isHere ? "tpahere " : "tpa ") + matched.getName());
+                                          });
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("feather", "Mode: " + modeCmd, isHere ? GOLD : CYAN),
+                                  Component.text("Click to switch between /tpa and /tpahere"),
+                                  150,
+                                  DialogAction.customClick((response, audience) -> {
+                                      if (audience instanceof Player p) {
+                                          String typed = response.getText("tpa_player");
+                                          p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
+                                          Bukkit.getScheduler().runTask(this, () -> openTpaDialog(p, !isHere, typed != null ? typed : ""));
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("golden_helmet", "Pick Online Player", NamedTextColor.YELLOW),
+                                  Component.text("Tap any online player — no typing needed (Bedrock friendly!)"),
+                                  150,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                                          openTpaPlayerPickerDialog(p, isHere);
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          )
+                  );
+
+                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) openCategoryDialog(p, BoardType.WORLD);
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  List<DialogBody> body = List.of(
+                          DialogBody.plainMessage(Component.text(modeDesc, isHere ? GOLD : CYAN, TextDecoration.BOLD)),
+                          DialogBody.plainMessage(Component.text("Type a player's name (close typos auto-match!) or tap Pick Online Player:", NamedTextColor.GRAY))
+                  );
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(gradientText("Teleport Request — " + modeCmd, 0x38BDF8, 0xC084FC, true))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(body)
+                                  .inputs(List.of(DialogInput.text("tpa_player", Component.text("Player Name"))
+                                          .width(240)
+                                          .initial(initialName != null ? initialName : "")
+                                          .build()))
+                                  .build())
+                          .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
+                  player.showDialog(dlg);
+              }
+
+              public void openTpaPlayerPickerDialog(Player player, boolean isHere) {
+                  String modeCmd = isHere ? "/tpahere" : "/tpa";
+                  List<ActionButton> buttons = new ArrayList<>();
+
+                  // Top toggle button so Bedrock players can flip /tpa <-> /tpahere right inside the picker too!
+                  buttons.add(ActionButton.create(
+                          spriteLabel("feather", "Mode: " + modeCmd, isHere ? GOLD : CYAN),
+                          Component.text("Click to switch between /tpa and /tpahere"),
+                          155,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
+                                  openTpaPlayerPickerDialog(p, !isHere);
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  ));
+                  buttons.add(ActionButton.create(
+                          spriteLabel("writable_book", "Type a Name", NamedTextColor.LIGHT_PURPLE),
+                          Component.text("Go back to type a player's name"),
+                          155,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
+                                  openTpaDialog(p, isHere, "");
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  ));
+
+                  int count = 0;
+                  for (Player target : Bukkit.getOnlinePlayers()) {
+                      if (target.equals(player) || !player.canSee(target)) continue;
+                      String tName = target.getName();
+                      buttons.add(ActionButton.create(
+                              spriteLabel("ender_pearl", tName, NamedTextColor.GREEN),
+                              Component.text("Click to send " + modeCmd + " " + tName),
+                              155,
+                              DialogAction.customClick((r, a) -> {
+                                  if (a instanceof Player p) {
+                                      p.closeDialog();
+                                      Bukkit.getScheduler().runTask(this, () -> p.performCommand((isHere ? "tpahere " : "tpa ") + tName));
+                                  }
+                              }, ClickCallback.Options.builder().uses(1).build())
+                      ));
+                      count++;
+                      if (count >= 30) break;
+                  }
+
+                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) openTpaDialog(p, isHere, "");
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  Component subtitle = count == 0
+                          ? Component.text("No other players are currently online.", NamedTextColor.RED)
+                          : Component.text("Tap any player below to send " + modeCmd + " immediately:", NamedTextColor.GRAY);
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(gradientText("Select Player (" + modeCmd + ")", 0x38BDF8, 0xC084FC, true))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(List.of(DialogBody.plainMessage(subtitle)))
+                                  .build())
+                          .type(DialogType.multiAction(buttons).exitAction(backBtn).columns(2).build()));
+                  player.showDialog(dlg);
+              }
+
+              // Smart fuzzy online-player matcher (handles partial names, Bedrock '.' prefixes & typos via Levenshtein distance)
+              private Player findClosestOnlinePlayer(String rawQuery, Player sender) {
+                  if (rawQuery == null || rawQuery.isBlank()) return null;
+                  String q = rawQuery.trim().toLowerCase(Locale.ROOT);
+                  String qNoDot = q.startsWith(".") ? q.substring(1) : q;
+
+                  List<Player> candidates = new ArrayList<>();
+                  for (Player pl : Bukkit.getOnlinePlayers()) {
+                      if (pl.equals(sender) || !sender.canSee(pl)) continue;
+                      candidates.add(pl);
+                  }
+                  if (candidates.isEmpty()) return null;
+
+                  // 1. Exact match (with or without Bedrock '.' prefix)
+                  for (Player pl : candidates) {
+                      String n = pl.getName().toLowerCase(Locale.ROOT);
+                      String nNoDot = n.startsWith(".") ? n.substring(1) : n;
+                      if (n.equals(q) || nNoDot.equals(qNoDot)) return pl;
+                  }
+
+                  // 2. Prefix match (shortest matching name wins)
+                  Player bestPrefix = null;
+                  for (Player pl : candidates) {
+                      String n = pl.getName().toLowerCase(Locale.ROOT);
+                      String nNoDot = n.startsWith(".") ? n.substring(1) : n;
+                      if (n.startsWith(q) || nNoDot.startsWith(qNoDot)) {
+                          if (bestPrefix == null || pl.getName().length() < bestPrefix.getName().length()) {
+                              bestPrefix = pl;
+                          }
+                      }
+                  }
+                  if (bestPrefix != null) return bestPrefix;
+
+                  // 3. Substring match (shortest matching name wins)
+                  Player bestContains = null;
+                  for (Player pl : candidates) {
+                      String n = pl.getName().toLowerCase(Locale.ROOT);
+                      String nNoDot = n.startsWith(".") ? n.substring(1) : n;
+                      if (n.contains(qNoDot) || nNoDot.contains(qNoDot)) {
+                          if (bestContains == null || pl.getName().length() < bestContains.getName().length()) {
+                              bestContains = pl;
+                          }
+                      }
+                  }
+                  if (bestContains != null) return bestContains;
+
+                  // 4. Fuzzy Levenshtein edit-distance match (also compares against prefix slice for partial typos like "strdsn" -> "Strudsen_")
+                  Player bestFuzzy = null;
+                  int bestScore = Integer.MAX_VALUE;
+                  for (Player pl : candidates) {
+                      String n = pl.getName().toLowerCase(Locale.ROOT);
+                      String nNoDot = n.startsWith(".") ? n.substring(1) : n;
+                      int fullDist = levenshtein(qNoDot, nNoDot);
+                      int sliceLen = Math.min(nNoDot.length(), qNoDot.length() + 2);
+                      int prefixDist = levenshtein(qNoDot, nNoDot.substring(0, sliceLen));
+                      int dist = Math.min(fullDist, prefixDist);
+                      int maxAllowed = Math.max(2, Math.min(5, (Math.max(qNoDot.length(), sliceLen) + 1) / 2));
+                      if (dist <= maxAllowed && dist < bestScore) {
+                          bestScore = dist;
+                          bestFuzzy = pl;
+                      }
+                  }
+                  return bestFuzzy;
+              }
+
+              private int levenshtein(String a, String b) {
+                  int la = a.length(), lb = b.length();
+                  int[] prev = new int[lb + 1];
+                  int[] curr = new int[lb + 1];
+                  for (int j = 0; j <= lb; j++) prev[j] = j;
+                  for (int i = 1; i <= la; i++) {
+                      curr[0] = i;
+                      char ca = a.charAt(i - 1);
+                      for (int j = 1; j <= lb; j++) {
+                          int cost = (ca == b.charAt(j - 1)) ? 0 : 1;
+                          curr[j] = Math.min(Math.min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+                      }
+                      int[] tmp = prev; prev = curr; curr = tmp;
+                  }
+                  return prev[lb];
+              }
+
+              // Dimension picker GUI for /rtp (Overworld, Nether, End) — 1-tap Bedrock-friendly!
+              public void openRtpDialog(Player player) {
+                  List<ActionButton> buttons = List.of(
+                          ActionButton.create(
+                                  spriteLabel("ender_pearl", "Overworld", MINT),
+                                  Component.text("Randomly teleport into the Overworld (/rtp overworld)"),
+                                  210,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.closeDialog();
+                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand("rtp overworld"));
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("blaze_powder", "The Nether", NamedTextColor.RED),
+                                  Component.text("Randomly teleport into The Nether (/rtp nether)"),
+                                  210,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.closeDialog();
+                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand("rtp nether"));
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("ender_eye", "The End", NamedTextColor.LIGHT_PURPLE),
+                                  Component.text("Randomly teleport into The End (/rtp end)"),
+                                  210,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.closeDialog();
+                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand("rtp end"));
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          )
+                  );
+
+                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) openCategoryDialog(p, BoardType.WORLD);
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(gradientText("Random Teleport (/rtp)", 0x4ADE80, 0x38BDF8, true))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(List.of(DialogBody.plainMessage(Component.text("Choose which dimension you want to RTP into:", NamedTextColor.GRAY))))
+                                  .build())
+                          .type(DialogType.multiAction(buttons).exitAction(backBtn).columns(1).build()));
+                  player.showDialog(dlg);
+              }
+
+              // Native New Home Name Dialog -> sets the home straight through StrudsHomes (/sethome <name>)!
+              public void openSetHomeDialog(Player player) {
+                  ActionButton createBtn = ActionButton.create(
+                          Component.text("Create Home", NamedTextColor.GREEN),
+                          null,
+                          150,
+                          DialogAction.customClick((response, audience) -> {
+                              if (audience instanceof Player p) {
+                                  String raw = response.getText("new_home_name");
+                                  Bukkit.getScheduler().runTask(this, () -> {
+                                      String clean = raw == null ? "" : raw.trim().replaceAll("\s+", "_");
+                                      if (clean.isEmpty()) {
+                                          p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                                          p.sendMessage(Component.text("Please enter a home name!", NamedTextColor.RED));
+                                          openSetHomeDialog(p);
+                                          return;
+                                      }
+                                      p.closeDialog();
+                                      p.performCommand("sethome " + clean);
+                                  });
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  );
+                  ActionButton backBtn = ActionButton.create(
+                          Component.text("Back", NamedTextColor.RED),
+                          null,
+                          150,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) openCategoryDialog(p, BoardType.WORLD);
+                          }, ClickCallback.Options.builder().uses(1).build())
+                  );
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(Component.text("New Home Name", NamedTextColor.WHITE))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(List.of(DialogBody.plainMessage(Component.text("Enter a name for your new home:", NamedTextColor.GRAY))))
+                                  .inputs(List.of(DialogInput.text("new_home_name", Component.text("Name")).initial("Base").build()))
+                                  .build())
+                          .type(DialogType.confirmation(createBtn, backBtn)));
                   player.showDialog(dlg);
               }
 
@@ -1141,24 +1698,15 @@ jobs:
               @EventHandler(priority = EventPriority.MONITOR)
               public void onPlayerJoin(PlayerJoinEvent event) {
                   Player p = event.getPlayer();
+                  if (updateVersion <= 0) return;
                   int lastSeen = seenUpdateVersion.getOrDefault(p.getUniqueId(), 0);
                   if (lastSeen >= updateVersion) return;
 
                   Bukkit.getScheduler().runTaskLater(this, () -> {
                       if (!p.isOnline()) return;
+                      if (seenUpdateVersion.getOrDefault(p.getUniqueId(), 0) >= updateVersion) return;
                       markPlayerSeenUpdate(p.getUniqueId());
-                      p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.7f, 1.3f);
-                      p.sendMessage(Component.empty());
-                      p.sendMessage(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
-                              .append(gradientText("NEW STRUDSMP UPDATES LIVE!", 0xFF4FA3, 0xFBBF24, true))
-                              .append(Component.text("  [Click to View /updates]", CYAN, TextDecoration.BOLD)
-                                      .clickEvent(ClickEvent.runCommand("/updates"))));
-                      p.sendMessage(Component.text("  Use ", NamedTextColor.GRAY)
-                              .append(Component.text("/commands", GOLD, TextDecoration.BOLD)
-                                      .clickEvent(ClickEvent.runCommand("/commands")))
-                              .append(Component.text(" anytime to browse all server commands!", NamedTextColor.GRAY)));
-                      p.sendMessage(Component.empty());
-
+                      sendUpdateAnnouncement(p);
                       if (autoOpenOnUpdate) {
                           openUpdatesDialog(p);
                       }
@@ -1281,6 +1829,6 @@ jobs:
       - name: Upload Plugin JAR
         uses: actions/upload-artifact@v4
         with:
-          name: StrudsGuide-1.0.0
-          path: target/StrudsGuide-1.0.0.jar
+          name: StrudsGuide-1.1.0
+          path: target/StrudsGuide-1.1.0.jar
           if-no-files-found: error
