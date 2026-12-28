@@ -19,26 +19,26 @@ jobs:
 
           cat << 'EOF' > src/main/resources/plugin.yml
           name: StrudsGuide
-          version: 1.2.1
+          version: 1.2.2
           main: com.strudsen.guide.StrudsGuide
           api-version: '1.21'
-          description: Flashy semi-holographic spawn command & update boards, interactive 3D Steve Guide NPC, and Native Dialog /commands & /updates menus
+          description: "Flashy semi-holographic spawn command and update boards, interactive 3D Guide NPC, and Native Dialog /commands and /updates menus"
           commands:
             commands:
-              description: Open the StrudSMP Commands & Updates Guide menu
-              usage: /commands
-              aliases: [cmds, cmdlist, guidebook]
+              description: "Open the StrudSMP Commands and Updates Guide menu"
+              usage: "/commands"
+              aliases: [command, cmd, cmds, cmdlist, guidebook]
             updates:
-              description: View the latest StrudSMP server updates (OP: /update live | /update edit)
-              usage: /updates [live|edit]
+              description: "View the latest StrudSMP server updates or push updates live as OP"
+              usage: "/updates [live|edit]"
               aliases: [update, whatsnew, changelog]
             guide:
-              description: Admin command to place and manage spawn holographic boards and the 3D Steve NPC
-              usage: /guide <setup|setboard|setnpc|npcskin|remove|list|reload>
+              description: "Admin command to place and manage spawn holographic boards and the 3D Guide NPC"
+              usage: "/guide <setup|setboard|setnpc|npcskin|remove|list|reload>"
               permission: strudsguide.admin
           permissions:
             strudsguide.admin:
-              description: Place, edit, and remove StrudsGuide spawn boards and NPCs
+              description: "Place, edit, and remove StrudsGuide spawn boards and NPCs"
               default: op
           EOF
 
@@ -67,7 +67,7 @@ jobs:
               <modelVersion>4.0.0</modelVersion>
               <groupId>com.strudsen</groupId>
               <artifactId>StrudsGuide</artifactId>
-              <version>1.2.1</version>
+              <version>1.2.2</version>
               <packaging>jar</packaging>
               <properties>
                   <maven.compiler.source>21</maven.compiler.source>
@@ -288,7 +288,7 @@ jobs:
                   // Lightweight 4-tick animation loop (only animates when players are within 24 blocks!)
                   Bukkit.getScheduler().runTaskTimer(this, this::animateDisplaysTick, 40L, 4L);
 
-                  getLogger().info("StrudsGuide v1.2.1 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
+                  getLogger().info("StrudsGuide v1.2.2 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
               }
 
               @Override
@@ -1847,6 +1847,6 @@ jobs:
       - name: Upload Plugin JAR
         uses: actions/upload-artifact@v4
         with:
-          name: StrudsGuide-1.2.1
-          path: target/StrudsGuide-1.2.1.jar
+          name: StrudsGuide-1.2.2
+          path: target/StrudsGuide-1.2.2.jar
           if-no-files-found: error
