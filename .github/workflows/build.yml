@@ -19,7 +19,7 @@ jobs:
 
           cat << 'EOF' > src/main/resources/plugin.yml
           name: StrudsGuide
-          version: 1.2.4
+          version: 1.2.5
           main: com.strudsen.guide.StrudsGuide
           api-version: '1.21'
           description: "Flashy semi-holographic spawn command and update boards, interactive 3D Guide NPC, and Native Dialog /commands and /updates menus"
@@ -67,7 +67,7 @@ jobs:
               <modelVersion>4.0.0</modelVersion>
               <groupId>com.strudsen</groupId>
               <artifactId>StrudsGuide</artifactId>
-              <version>1.2.4</version>
+              <version>1.2.5</version>
               <packaging>jar</packaging>
               <properties>
                   <maven.compiler.source>21</maven.compiler.source>
@@ -143,7 +143,11 @@ jobs:
           import org.bukkit.event.EventHandler;
           import org.bukkit.event.EventPriority;
           import org.bukkit.event.Listener;
+          import org.bukkit.event.entity.CreatureSpawnEvent;
           import org.bukkit.event.entity.EntityDamageEvent;
+          import org.bukkit.event.entity.EntitySpawnEvent;
+          import org.bukkit.event.world.ChunkLoadEvent;
+          import org.bukkit.event.world.WorldLoadEvent;
           import org.bukkit.event.player.PlayerInteractAtEntityEvent;
           import org.bukkit.event.player.PlayerInteractEntityEvent;
           import org.bukkit.event.player.PlayerJoinEvent;
@@ -265,6 +269,7 @@ jobs:
               private List<String> whatsNewLines = new ArrayList<>();
 
               private long animTick = 0L;
+              private boolean spawningOwnEntity = false;
 
               @Override
               public void onEnable() {
@@ -286,12 +291,18 @@ jobs:
                   getServer().getPluginManager().registerEvents(this, this);
 
                   // Spawn saved boards & 3D Steve NPC smoothly once worlds finish loading
-                  Bukkit.getScheduler().runTaskLater(this, this::respawnAllSavedDisplays, 30L);
+                  Bukkit.getScheduler().runTaskLater(this, () -> {
+                      loadBoardsFromDisk();
+                      respawnAllSavedDisplays();
+                  }, 30L);
 
                   // Lightweight 4-tick animation loop (only animates when players are within 24 blocks!)
                   Bukkit.getScheduler().runTaskTimer(this, this::animateDisplaysTick, 40L, 4L);
 
-                  getLogger().info("StrudsGuide v1.2.4 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
+                  // Self-healing watchdog every 3 seconds: re-binds or respawns NPC/boards if chunk reloaded or cleared!
+                  Bukkit.getScheduler().runTaskTimer(this, this::ensureDisplaysAliveWatchdog, 80L, 60L);
+
+                  getLogger().info("StrudsGuide v1.2.5 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
               }
 
               @Override
@@ -687,7 +698,9 @@ jobs:
 
                   List<UUID> ids = new ArrayList<>(3);
 
-                  // 1. Main Semi-Holographic Fixed TextDisplay Board (scale >= 1.15f for full Java + Geyser Bedrock visibility!)
+                  spawningOwnEntity = true;
+                  try {
+                  // 1. Main Semi-Holographic Fixed TextDisplay Board (scale >= 1.05f for full Java + Geyser Bedrock visibility!)
                   TextDisplay td = w.spawn(loc, TextDisplay.class, d -> {
                       d.text(buildBoardText(bt));
                       d.setBillboard(Display.Billboard.FIXED);
@@ -696,7 +709,7 @@ jobs:
                       d.setSeeThrough(false);
                       d.setLineWidth(195);
                       d.setAlignment(TextDisplay.TextAlignment.CENTER);
-                      d.setViewRange(0.75f);
+                      d.setViewRange(1.5f);
                       d.setBrightness(new Display.Brightness(15, 15));
                       d.setTransformation(new Transformation(
                               new Vector3f(0f, 0f, 0f),
@@ -714,7 +727,7 @@ jobs:
                   ItemDisplay crest = w.spawn(crestLoc, ItemDisplay.class, d -> {
                       d.setItemStack(makeGlowItem(bt.crestMat));
                       d.setBillboard(Display.Billboard.FIXED);
-                      d.setViewRange(0.75f);
+                      d.setViewRange(1.5f);
                       d.setBrightness(new Display.Brightness(15, 15));
                       d.setTransformation(new Transformation(
                               new Vector3f(0f, 0f, 0f),
@@ -739,6 +752,9 @@ jobs:
                   ids.add(hitbox.getUniqueId());
 
                   spawnedEntityIds.put(tag, ids);
+                  } finally {
+                      spawningOwnEntity = false;
+                  }
               }
 
               private void spawnNpcAt(Location loc) {
@@ -748,56 +764,66 @@ jobs:
 
                   List<UUID> ids = new ArrayList<>(2);
 
-                  // Native Paper 1.21.11 / 26.2 3D Steve (or custom skin) Mannequin NPC!
-                  Mannequin npc = w.spawn(loc, Mannequin.class, m -> {
-                      if (npcSkin == null || npcSkin.equalsIgnoreCase("steve") || npcSkin.isBlank()) {
-                          m.setProfile(Mannequin.defaultProfile());
-                      } else {
-                          try {
-                              m.setProfile(ResolvableProfile.resolvableProfile().name(npcSkin).build());
-                          } catch (Throwable ex) {
+                  spawningOwnEntity = true;
+                  try {
+                      // Native Paper 1.21.11 / 26.2 3D Steve (or custom skin) Mannequin NPC!
+                      // Zero-gravity + immovable + non-despawning so sky islands 100+ blocks up NEVER drop or lose the NPC!
+                      Mannequin npc = w.spawn(loc, Mannequin.class, m -> {
+                          if (npcSkin == null || npcSkin.equalsIgnoreCase("steve") || npcSkin.isBlank()) {
                               m.setProfile(Mannequin.defaultProfile());
+                          } else {
+                              try {
+                                  m.setProfile(ResolvableProfile.resolvableProfile().name(npcSkin).build());
+                              } catch (Throwable ex) {
+                                  m.setProfile(Mannequin.defaultProfile());
+                              }
                           }
-                      }
-                      m.setImmovable(true);
-                      m.setInvulnerable(true);
-                      m.setSilent(true);
-                      m.setPersistent(true);
-                      m.customName(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
-                              .append(gradientText(npcTitle, 0xFF4FA3, 0xA855F7, true))
-                              .append(Component.text(" ✦", PURPLE, TextDecoration.BOLD)));
-                      m.setCustomNameVisible(true);
-                      m.setDescription(Component.text(npcSubtitle, GOLD, TextDecoration.BOLD));
+                          m.setGravity(false);
+                          m.setImmovable(true);
+                          m.setInvulnerable(true);
+                          m.setSilent(true);
+                          m.setCollidable(false);
+                          m.setRemoveWhenFarAway(false);
+                          m.setVisibleByDefault(true);
+                          m.setPersistent(true);
+                          m.customName(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
+                                  .append(gradientText(npcTitle, 0xFF4FA3, 0xA855F7, true))
+                                  .append(Component.text(" ✦", PURPLE, TextDecoration.BOLD)));
+                          m.setCustomNameVisible(true);
+                          m.setDescription(Component.text(npcSubtitle, GOLD, TextDecoration.BOLD));
 
-                      // Keep classic iconic 3D Steve visible while giving him flashy glowing gear in hand!
-                      EntityEquipment eq = m.getEquipment();
-                      if (eq != null) {
-                          eq.setItemInMainHand(makeGlowItem(Material.NETHERITE_SWORD));
-                          eq.setItemInOffHand(makeGlowItem(Material.ENCHANTED_BOOK));
-                      }
-                      m.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, "npc");
-                  });
-                  ids.add(npc.getUniqueId());
+                          // Keep classic iconic 3D Steve visible while giving him flashy glowing gear in hand!
+                          EntityEquipment eq = m.getEquipment();
+                          if (eq != null) {
+                              eq.setItemInMainHand(makeGlowItem(Material.NETHERITE_SWORD));
+                              eq.setItemInOffHand(makeGlowItem(Material.ENCHANTED_BOOK));
+                          }
+                          m.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, "npc");
+                      });
+                      ids.add(npc.getUniqueId());
 
-                  // Floating spinning Nether Star halo crest hovering gently above Steve's head!
-                  Location starLoc = loc.clone().add(0.0, 2.55, 0.0);
-                  ItemDisplay star = w.spawn(starLoc, ItemDisplay.class, d -> {
-                      d.setItemStack(makeGlowItem(Material.NETHER_STAR));
-                      d.setBillboard(Display.Billboard.FIXED);
-                      d.setViewRange(0.75f);
-                      d.setBrightness(new Display.Brightness(15, 15));
-                      d.setTransformation(new Transformation(
-                              new Vector3f(0f, 0f, 0f),
-                              new AxisAngle4f(),
-                              new Vector3f(0.45f, 0.45f, 0.45f),
-                              new AxisAngle4f()
-                      ));
-                      d.setPersistent(true);
-                      d.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, "npc");
-                  });
-                  ids.add(star.getUniqueId());
+                      // Floating spinning Nether Star halo crest hovering gently above Steve's head!
+                      Location starLoc = loc.clone().add(0.0, 2.55, 0.0);
+                      ItemDisplay star = w.spawn(starLoc, ItemDisplay.class, d -> {
+                          d.setItemStack(makeGlowItem(Material.NETHER_STAR));
+                          d.setBillboard(Display.Billboard.FIXED);
+                          d.setViewRange(1.5f);
+                          d.setBrightness(new Display.Brightness(15, 15));
+                          d.setTransformation(new Transformation(
+                                  new Vector3f(0f, 0f, 0f),
+                                  new AxisAngle4f(),
+                                  new Vector3f(0.45f, 0.45f, 0.45f),
+                                  new AxisAngle4f()
+                          ));
+                          d.setPersistent(true);
+                          d.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, "npc");
+                      });
+                      ids.add(star.getUniqueId());
 
-                  spawnedEntityIds.put("npc", ids);
+                      spawnedEntityIds.put("npc", ids);
+                  } finally {
+                      spawningOwnEntity = false;
+                  }
               }
 
               private ItemStack makeGlowItem(Material mat) {
@@ -2029,6 +2055,133 @@ jobs:
                   }
               }
 
+              // Prevent WorldGuard mob-spawning:deny or spawn protection plugins from blocking our Guide NPC & boards!
+              @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+              public void onProtectedCreatureSpawn(CreatureSpawnEvent event) {
+                  if (spawningOwnEntity || event.getEntity().getPersistentDataContainer().has(tagKey, PersistentDataType.STRING)) {
+                      event.setCancelled(false);
+                  }
+              }
+
+              @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+              public void onProtectedEntitySpawn(EntitySpawnEvent event) {
+                  if (spawningOwnEntity || event.getEntity().getPersistentDataContainer().has(tagKey, PersistentDataType.STRING)) {
+                      event.setCancelled(false);
+                  }
+              }
+
+              @EventHandler(priority = EventPriority.MONITOR)
+              public void onWorldLoad(WorldLoadEvent event) {
+                  // If spawn island lives in a custom/Multiverse world that loads after StrudsGuide, reload & spawn cleanly!
+                  if (npcLocation == null || boardLocations.isEmpty()) {
+                      Bukkit.getScheduler().runTaskLater(this, () -> {
+                          loadBoardsFromDisk();
+                          respawnAllSavedDisplays();
+                      }, 20L);
+                  }
+              }
+
+              @EventHandler(priority = EventPriority.MONITOR)
+              public void onChunkLoad(ChunkLoadEvent event) {
+                  World w = event.getWorld();
+                  int cx = event.getChunk().getX();
+                  int cz = event.getChunk().getZ();
+                  boolean matchesNpc = npcLocation != null && w.equals(npcLocation.getWorld())
+                          && (npcLocation.getBlockX() >> 4) == cx && (npcLocation.getBlockZ() >> 4) == cz;
+                  boolean matchesBoard = false;
+                  for (Location bLoc : boardLocations.values()) {
+                      if (bLoc != null && w.equals(bLoc.getWorld()) && (bLoc.getBlockX() >> 4) == cx && (bLoc.getBlockZ() >> 4) == cz) {
+                          matchesBoard = true;
+                          break;
+                      }
+                  }
+                  if (matchesNpc || matchesBoard) {
+                      Bukkit.getScheduler().runTaskLater(this, this::ensureDisplaysAliveWatchdog, 5L);
+                  }
+              }
+
+              private void ensureDisplaysAliveWatchdog() {
+                  // 1. Verify Guide NPC exists, is valid, and hasn't drifted from its sky-island spot
+                  if (npcLocation != null && npcLocation.getWorld() != null) {
+                      World w = npcLocation.getWorld();
+                      int cx = npcLocation.getBlockX() >> 4;
+                      int cz = npcLocation.getBlockZ() >> 4;
+                      if (w.isChunkLoaded(cx, cz) && findNearestPlayer(npcLocation, 64.0) != null) {
+                          Mannequin liveNpc = null;
+                          List<UUID> npcIds = spawnedEntityIds.get("npc");
+                          if (npcIds != null) {
+                              for (UUID id : npcIds) {
+                                  Entity e = Bukkit.getEntity(id);
+                                  if (e instanceof Mannequin m && m.isValid()) {
+                                      liveNpc = m;
+                                      break;
+                                  }
+                              }
+                          }
+                          if (liveNpc == null) {
+                              // Check if an already-loaded tagged Mannequin exists in this chunk before respawning
+                              List<UUID> adopted = new ArrayList<>();
+                              for (Entity ent : w.getChunkAt(cx, cz).getEntities()) {
+                                  if ("npc".equals(ent.getPersistentDataContainer().get(tagKey, PersistentDataType.STRING)) && ent.isValid()) {
+                                      adopted.add(ent.getUniqueId());
+                                      if (ent instanceof Mannequin m) liveNpc = m;
+                                  }
+                              }
+                              if (liveNpc != null) {
+                                  spawnedEntityIds.put("npc", adopted);
+                              } else {
+                                  spawnNpcAt(npcLocation);
+                              }
+                          }
+                          if (liveNpc != null && liveNpc.isValid()) {
+                              liveNpc.setGravity(false);
+                              liveNpc.setImmovable(true);
+                              liveNpc.setRemoveWhenFarAway(false);
+                              if (liveNpc.getLocation().distanceSquared(npcLocation) > 0.25) {
+                                  liveNpc.teleport(npcLocation);
+                              }
+                          }
+                      }
+                  }
+
+                  // 2. Verify each placed holographic board exists when a player is nearby
+                  for (Map.Entry<BoardType, Location> e : boardLocations.entrySet()) {
+                      Location bLoc = e.getValue();
+                      if (bLoc == null || bLoc.getWorld() == null) continue;
+                      World w = bLoc.getWorld();
+                      int cx = bLoc.getBlockX() >> 4;
+                      int cz = bLoc.getBlockZ() >> 4;
+                      if (!w.isChunkLoaded(cx, cz) || findNearestPlayer(bLoc, 64.0) == null) continue;
+
+                      String tag = "board_" + e.getKey().id;
+                      boolean hasText = false;
+                      List<UUID> ids = spawnedEntityIds.get(tag);
+                      if (ids != null) {
+                          for (UUID id : ids) {
+                              Entity ent = Bukkit.getEntity(id);
+                              if (ent instanceof TextDisplay && ent.isValid()) {
+                                  hasText = true;
+                                  break;
+                              }
+                          }
+                      }
+                      if (!hasText) {
+                          List<UUID> adopted = new ArrayList<>();
+                          for (Entity ent : w.getChunkAt(cx, cz).getEntities()) {
+                              if (tag.equals(ent.getPersistentDataContainer().get(tagKey, PersistentDataType.STRING)) && ent.isValid()) {
+                                  adopted.add(ent.getUniqueId());
+                                  if (ent instanceof TextDisplay) hasText = true;
+                              }
+                          }
+                          if (hasText) {
+                              spawnedEntityIds.put(tag, adopted);
+                          } else {
+                              spawnBoardAt(e.getKey(), bLoc);
+                          }
+                      }
+                  }
+              }
+
               @EventHandler(priority = EventPriority.MONITOR)
               public void onPlayerJoin(PlayerJoinEvent event) {
                   Player p = event.getPlayer();
@@ -2172,6 +2325,6 @@ jobs:
       - name: Upload Plugin JAR
         uses: actions/upload-artifact@v4
         with:
-          name: StrudsGuide-1.2.4
-          path: target/StrudsGuide-1.2.4.jar
+          name: StrudsGuide-1.2.5
+          path: target/StrudsGuide-1.2.5.jar
           if-no-files-found: error
