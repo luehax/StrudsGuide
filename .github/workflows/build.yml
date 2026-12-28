@@ -1,0 +1,1286 @@
+name: Build StrudsGuide JAR
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Generate Plugin Source & Config
+        run: |
+          rm -rf src target pom.xml
+          mkdir -p src/main/java/com/strudsen/guide src/main/resources
+
+          cat << 'EOF' > src/main/resources/plugin.yml
+          name: StrudsGuide
+          version: 1.0.0
+          main: com.strudsen.guide.StrudsGuide
+          api-version: '1.21'
+          description: Flashy semi-holographic spawn command & update boards, interactive 3D Steve Guide NPC, and Native Dialog /commands & /updates menus
+          commands:
+            commands:
+              description: Open the StrudSMP Commands & Updates Guide menu
+              usage: /commands
+              aliases: [cmds, cmdlist, guidebook]
+            updates:
+              description: View the latest StrudSMP server updates
+              usage: /updates
+              aliases: [whatsnew, changelog]
+            guide:
+              description: Admin command to place and manage spawn holographic boards and the 3D Steve NPC
+              usage: /guide <setup|setboard|setnpc|npcskin|remove|list|reload>
+              permission: strudsguide.admin
+          permissions:
+            strudsguide.admin:
+              description: Place, edit, and remove StrudsGuide spawn boards and NPCs
+              default: op
+          EOF
+
+          cat << 'EOF' > src/main/resources/config.yml
+          # Bump update-version whenever you edit whats-new-lines so players get a fresh one-time login alert!
+          update-version: 1
+          auto-open-dialog-on-new-update: false
+          board-scale: 1.05
+          npc-skin: "steve"
+          npc-title: "StrudSMP Guide"
+          npc-subtitle: "Right-Click for Commands & Updates!"
+          whats-new-title: "Latest Server Updates"
+          whats-new-lines:
+            - "/duel — 1v1 PvP GUI & 5 huge 105x105 Crystal/Anchor stadiums!"
+            - "/teams — Up to 20 members, GuildLeader rank, Vault & Team Home!"
+            - "/tc — Dedicated private Team Chat Room GUI (zero chat clutter)!"
+            - "/settings — New Allow Team Requests, Duel Requests & Phantom toggles!"
+            - "/daily & /sinshop — Rotating Daily Shop + 6-item Mythic Pool!"
+          EOF
+
+          cat << 'EOF' > pom.xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.strudsen</groupId>
+              <artifactId>StrudsGuide</artifactId>
+              <version>1.0.0</version>
+              <packaging>jar</packaging>
+              <properties>
+                  <maven.compiler.source>21</maven.compiler.source>
+                  <maven.compiler.target>21</maven.compiler.target>
+                  <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+              </properties>
+              <repositories>
+                  <repository>
+                      <id>papermc</id>
+                      <url>https://repo.papermc.io/repository/maven-public/</url>
+                  </repository>
+              </repositories>
+              <dependencies>
+                  <dependency>
+                      <groupId>io.papermc.paper</groupId>
+                      <artifactId>paper-api</artifactId>
+                      <version>1.21.11-R0.1-SNAPSHOT</version>
+                      <scope>provided</scope>
+                  </dependency>
+              </dependencies>
+              <build>
+                  <plugins>
+                      <plugin>
+                          <groupId>org.apache.maven.plugins</groupId>
+                          <artifactId>maven-compiler-plugin</artifactId>
+                          <version>3.13.0</version>
+                      </plugin>
+                  </plugins>
+              </build>
+          </project>
+          EOF
+
+          cat << 'EOF' > src/main/java/com/strudsen/guide/StrudsGuide.java
+          package com.strudsen.guide;
+
+          import io.papermc.paper.datacomponent.item.ResolvableProfile;
+          import io.papermc.paper.dialog.Dialog;
+          import io.papermc.paper.registry.data.dialog.ActionButton;
+          import io.papermc.paper.registry.data.dialog.DialogBase;
+          import io.papermc.paper.registry.data.dialog.action.DialogAction;
+          import io.papermc.paper.registry.data.dialog.body.DialogBody;
+          import io.papermc.paper.registry.data.dialog.type.DialogType;
+          import net.kyori.adventure.text.Component;
+          import net.kyori.adventure.text.event.ClickCallback;
+          import net.kyori.adventure.text.event.ClickEvent;
+          import net.kyori.adventure.text.format.NamedTextColor;
+          import net.kyori.adventure.text.format.TextColor;
+          import net.kyori.adventure.text.format.TextDecoration;
+          import org.bukkit.Bukkit;
+          import org.bukkit.Color;
+          import org.bukkit.Location;
+          import org.bukkit.Material;
+          import org.bukkit.NamespacedKey;
+          import org.bukkit.Particle;
+          import org.bukkit.Sound;
+          import org.bukkit.World;
+          import org.bukkit.command.Command;
+          import org.bukkit.command.CommandExecutor;
+          import org.bukkit.command.CommandSender;
+          import org.bukkit.command.TabCompleter;
+          import org.bukkit.configuration.ConfigurationSection;
+          import org.bukkit.configuration.file.YamlConfiguration;
+          import org.bukkit.enchantments.Enchantment;
+          import org.bukkit.entity.Display;
+          import org.bukkit.entity.Entity;
+          import org.bukkit.entity.Interaction;
+          import org.bukkit.entity.ItemDisplay;
+          import org.bukkit.entity.Mannequin;
+          import org.bukkit.entity.Player;
+          import org.bukkit.entity.TextDisplay;
+          import org.bukkit.event.EventHandler;
+          import org.bukkit.event.EventPriority;
+          import org.bukkit.event.Listener;
+          import org.bukkit.event.entity.EntityDamageEvent;
+          import org.bukkit.event.player.PlayerInteractAtEntityEvent;
+          import org.bukkit.event.player.PlayerInteractEntityEvent;
+          import org.bukkit.event.player.PlayerJoinEvent;
+          import org.bukkit.inventory.EntityEquipment;
+          import org.bukkit.inventory.EquipmentSlot;
+          import org.bukkit.inventory.ItemFlag;
+          import org.bukkit.inventory.ItemStack;
+          import org.bukkit.inventory.meta.ItemMeta;
+          import org.bukkit.persistence.PersistentDataType;
+          import org.bukkit.plugin.java.JavaPlugin;
+          import org.bukkit.util.Transformation;
+          import org.jetbrains.annotations.NotNull;
+          import org.jetbrains.annotations.Nullable;
+          import org.joml.AxisAngle4f;
+          import org.joml.Vector3f;
+
+          import java.io.File;
+          import java.io.IOException;
+          import java.util.*;
+
+          public class StrudsGuide extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
+
+              private static final TextColor DARK_PINK = TextColor.color(0xD63384);
+              private static final TextColor BRIGHT_PINK = TextColor.color(0xFF4FA3);
+              private static final TextColor PURPLE = TextColor.color(0xA855F7);
+              private static final TextColor GOLD = TextColor.color(0xFBBF24);
+              private static final TextColor CYAN = TextColor.color(0x38BDF8);
+              private static final TextColor MINT = TextColor.color(0x4ADE80);
+              private static final TextColor SLATE = TextColor.color(0xCBD5E1);
+
+              // Semi-translucent dark obsidian-violet glass panel color
+              private static final Color BOARD_BG = Color.fromARGB(185, 16, 10, 28);
+
+              private record CmdEntry(String command, String description, String sprite, String runCommand) {}
+
+              private enum BoardType {
+                  WHATSNEW("whatsnew", "What's New", "nether_star", Material.NETHER_STAR, 0xFF4FA3, 0xFBBF24),
+                  PVP("pvp", "PvP, Duels & Teams", "netherite_sword", Material.NETHERITE_SWORD, 0xFB7185, 0xA855F7),
+                  ECONOMY("economy", "Economy & Shops", "emerald", Material.EMERALD, 0x4ADE80, 0x38BDF8),
+                  WORLD("world", "World, Homes & Utility", "ender_pearl", Material.ENDER_PEARL, 0x38BDF8, 0xC084FC);
+
+                  final String id;
+                  final String title;
+                  final String sprite;
+                  final Material crestMat;
+                  final int gradStart;
+                  final int gradEnd;
+
+                  BoardType(String id, String title, String sprite, Material crestMat, int gradStart, int gradEnd) {
+                      this.id = id;
+                      this.title = title;
+                      this.sprite = sprite;
+                      this.crestMat = crestMat;
+                      this.gradStart = gradStart;
+                      this.gradEnd = gradEnd;
+                  }
+
+                  static BoardType fromId(String s) {
+                      if (s == null) return null;
+                      String norm = s.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "");
+                      for (BoardType b : values()) {
+                          if (b.id.equals(norm)) return b;
+                      }
+                      return null;
+                  }
+              }
+
+              private static final List<CmdEntry> PVP_COMMANDS = List.of(
+                      new CmdEntry("/duel", "Open 1v1 Duels GUI & 5 huge stadiums", "netherite_sword", "duel"),
+                      new CmdEntry("/duel <player>", "Challenge any player to a 1v1", "diamond_sword", null),
+                      new CmdEntry("/teams", "Teams GUI (20 max, GuildLeader, Vault, Home)", "golden_helmet", "teams"),
+                      new CmdEntry("/tc", "Private Team Chat Room GUI", "oak_sign", "tc"),
+                      new CmdEntry("/rtpq", "2-player random teleport PvP queue", "blaze_powder", "rtpq"),
+                      new CmdEntry("/stats [player]", "View PvP kills, deaths & playtime", "spyglass", "stats")
+              );
+
+              private static final List<CmdEntry> ECONOMY_COMMANDS = List.of(
+                      new CmdEntry("/itemshop", "Buy PvP gear, blocks & supplies", "diamond_chestplate", "itemshop"),
+                      new CmdEntry("/ah", "Player Auction House (/ah add to sell)", "gold_ingot", "ah"),
+                      new CmdEntry("/sell", "Sell loot & drops for money", "emerald", "sell"),
+                      new CmdEntry("/order", "Create & fill player Buy Orders", "paper", "order"),
+                      new CmdEntry("/sinshop", "Spend Sins on exclusive gear", "amethyst_shard", "sinshop"),
+                      new CmdEntry("/daily", "Daily rotating & Mythic Sin Shop", "nether_star", "daily"),
+                      new CmdEntry("/bal & /baltop", "Check balances & richest players", "gold_ingot", "baltop"),
+                      new CmdEntry("/pay <player> <amt>", "Send money to another player", "gold_nugget", null),
+                      new CmdEntry("/sinbal", "Check your exact Sins balance", "amethyst_shard", "sinbal")
+              );
+
+              private static final List<CmdEntry> WORLD_COMMANDS = List.of(
+                      new CmdEntry("/home & /homes", "Open Homes GUI or teleport home", "lantern", "homes"),
+                      new CmdEntry("/sethome <name>", "Save a new home at your spot", "red_dye", null),
+                      new CmdEntry("/ec & /echest", "Open your Ender Chest anywhere", "ender_eye", "ec"),
+                      new CmdEntry("/rtp [world]", "Random TP (overworld / nether / end)", "ender_pearl", "rtp"),
+                      new CmdEntry("/tpa & /tpahere", "Send teleport requests to players", "feather", null),
+                      new CmdEntry("/settings", "Customize scoreboard, requests & mobs", "iron_pickaxe", "settings"),
+                      new CmdEntry("/afk", "Toggle AFK mode to earn passive Sins", "bell", "afk"),
+                      new CmdEntry("/friends", "Manage your friends list", "pink_dye", "friends")
+              );
+
+              private NamespacedKey tagKey;
+              private File boardsFile;
+              private File seenFile;
+
+              private final Map<BoardType, Location> boardLocations = new EnumMap<>(BoardType.class);
+              private Location npcLocation = null;
+              private final Map<String, List<UUID>> spawnedEntityIds = new HashMap<>();
+              private final Map<UUID, Integer> seenUpdateVersion = new HashMap<>();
+              private final Map<UUID, Long> clickCooldownMs = new HashMap<>();
+
+              private int updateVersion = 1;
+              private boolean autoOpenOnUpdate = false;
+              private float boardScale = 1.05f;
+              private String npcSkin = "steve";
+              private String npcTitle = "StrudSMP Guide";
+              private String npcSubtitle = "Right-Click for Commands & Updates!";
+              private String whatsNewTitle = "Latest Server Updates";
+              private List<String> whatsNewLines = new ArrayList<>();
+
+              private long animTick = 0L;
+
+              @Override
+              public void onEnable() {
+                  this.tagKey = new NamespacedKey(this, "guide_tag");
+                  this.boardsFile = new File(getDataFolder(), "boards.yml");
+                  this.seenFile = new File(getDataFolder(), "seen.yml");
+
+                  saveDefaultConfig();
+                  loadSettingsFromConfig();
+                  loadBoardsFromDisk();
+                  loadSeenFromDisk();
+
+                  for (String cmd : List.of("commands", "updates", "guide")) {
+                      if (getCommand(cmd) != null) {
+                          getCommand(cmd).setExecutor(this);
+                          getCommand(cmd).setTabCompleter(this);
+                      }
+                  }
+                  getServer().getPluginManager().registerEvents(this, this);
+
+                  // Spawn saved boards & 3D Steve NPC smoothly once worlds finish loading
+                  Bukkit.getScheduler().runTaskLater(this, this::respawnAllSavedDisplays, 30L);
+
+                  // Lightweight 4-tick animation loop (only animates when players are within 24 blocks!)
+                  Bukkit.getScheduler().runTaskTimer(this, this::animateDisplaysTick, 40L, 4L);
+
+                  getLogger().info("StrudsGuide v1.0.0 enabled! Loaded " + boardLocations.size() + " spawn board(s) & " + (npcLocation != null ? "1" : "0") + " 3D Guide NPC.");
+              }
+
+              @Override
+              public void onDisable() {
+                  despawnAllLoadedTaggedEntities();
+                  saveSeenToDisk();
+              }
+
+              private void loadSettingsFromConfig() {
+                  reloadConfig();
+                  updateVersion = Math.max(1, getConfig().getInt("update-version", 1));
+                  autoOpenOnUpdate = getConfig().getBoolean("auto-open-dialog-on-new-update", false);
+                  // Keep strictly >= 1.05 so Geyser Bedrock players always see TextDisplay holograms cleanly!
+                  boardScale = (float) Math.max(1.05, Math.min(2.5, getConfig().getDouble("board-scale", 1.05)));
+                  npcSkin = getConfig().getString("npc-skin", "steve");
+                  if (npcSkin == null || npcSkin.isBlank()) npcSkin = "steve";
+                  npcTitle = getConfig().getString("npc-title", "StrudSMP Guide");
+                  npcSubtitle = getConfig().getString("npc-subtitle", "Right-Click for Commands & Updates!");
+                  whatsNewTitle = getConfig().getString("whats-new-title", "Latest Server Updates");
+                  whatsNewLines = new ArrayList<>(getConfig().getStringList("whats-new-lines"));
+                  if (whatsNewLines.isEmpty()) {
+                      whatsNewLines = List.of(
+                              "/duel — 1v1 PvP GUI & 5 huge 105x105 Crystal/Anchor stadiums!",
+                              "/teams — Up to 20 members, GuildLeader rank, Vault & Team Home!",
+                              "/tc — Dedicated private Team Chat Room GUI!",
+                              "/ec & /homes — Ender Chest & Homes right from chat!"
+                      );
+                  }
+              }
+
+              // ==================== COMMANDS ====================
+
+              @Override
+              public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
+                  String cmd = command.getName().toLowerCase(Locale.ROOT);
+                  if (cmd.equals("commands")) {
+                      if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
+                      openCommandsHubDialog(p);
+                      return true;
+                  }
+                  if (cmd.equals("updates")) {
+                      if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
+                      markPlayerSeenUpdate(p.getUniqueId());
+                      openUpdatesDialog(p);
+                      return true;
+                  }
+
+                  // Admin /guide command
+                  if (!sender.hasPermission("strudsguide.admin")) {
+                      sender.sendMessage(Component.text("No permission.", NamedTextColor.RED));
+                      return true;
+                  }
+                  if (args.length == 0) {
+                      sendAdminHelp(sender);
+                      return true;
+                  }
+
+                  String sub = args[0].toLowerCase(Locale.ROOT);
+                  switch (sub) {
+                      case "setup", "spawnall" -> {
+                          if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
+                          setupFullShowcase(p);
+                      }
+                      case "setboard" -> {
+                          if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
+                          if (args.length < 2) {
+                              p.sendMessage(Component.text("Usage: /guide setboard <whatsnew|pvp|economy|world>", NamedTextColor.YELLOW));
+                              return true;
+                          }
+                          BoardType bt = BoardType.fromId(args[1]);
+                          if (bt == null) {
+                              p.sendMessage(Component.text("Unknown board! Choose: whatsnew, pvp, economy, world", NamedTextColor.RED));
+                              return true;
+                          }
+                          placeSingleBoardAtPlayer(p, bt);
+                      }
+                      case "setnpc" -> {
+                          if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
+                          if (args.length >= 2) {
+                              npcSkin = args[1].trim();
+                              getConfig().set("npc-skin", npcSkin);
+                              saveConfig();
+                          }
+                          placeNpcAtPlayer(p);
+                      }
+                      case "npcskin" -> {
+                          if (args.length < 2) {
+                              sender.sendMessage(Component.text("Usage: /guide npcskin <steve|playerName>", NamedTextColor.YELLOW));
+                              return true;
+                          }
+                          npcSkin = args[1].trim();
+                          getConfig().set("npc-skin", npcSkin);
+                          saveConfig();
+                          if (npcLocation != null) {
+                              despawnTagged("npc");
+                              spawnNpcAt(npcLocation);
+                          }
+                          sender.sendMessage(Component.text("✦ Updated 3D Guide NPC skin to '" + npcSkin + "'!", MINT));
+                      }
+                      case "remove", "delete" -> {
+                          if (args.length < 2) {
+                              sender.sendMessage(Component.text("Usage: /guide remove <whatsnew|pvp|economy|world|npc|all>", NamedTextColor.YELLOW));
+                              return true;
+                          }
+                          String target = args[1].toLowerCase(Locale.ROOT);
+                          if (target.equals("all")) {
+                              despawnAllLoadedTaggedEntities();
+                              boardLocations.clear();
+                              npcLocation = null;
+                              saveBoardsToDisk();
+                              sender.sendMessage(Component.text("✦ Removed all StrudsGuide spawn boards & 3D NPC.", NamedTextColor.YELLOW));
+                          } else if (target.equals("npc")) {
+                              despawnTagged("npc");
+                              npcLocation = null;
+                              saveBoardsToDisk();
+                              sender.sendMessage(Component.text("✦ Removed the 3D Guide NPC.", NamedTextColor.YELLOW));
+                          } else {
+                              BoardType bt = BoardType.fromId(target);
+                              if (bt == null) {
+                                  sender.sendMessage(Component.text("Unknown target! Choose: whatsnew, pvp, economy, world, npc, all", NamedTextColor.RED));
+                                  return true;
+                              }
+                              despawnTagged("board_" + bt.id);
+                              boardLocations.remove(bt);
+                              saveBoardsToDisk();
+                              sender.sendMessage(Component.text("✦ Removed the " + bt.title + " board.", NamedTextColor.YELLOW));
+                          }
+                      }
+                      case "list" -> {
+                          sender.sendMessage(Component.text("✦ StrudsGuide Placed Displays:", DARK_PINK, TextDecoration.BOLD));
+                          if (npcLocation != null) {
+                              sender.sendMessage(Component.text(" • 3D NPC (" + npcSkin + "): ", GOLD)
+                                      .append(Component.text(formatLoc(npcLocation), NamedTextColor.WHITE)));
+                          } else {
+                              sender.sendMessage(Component.text(" • 3D NPC: not placed", NamedTextColor.GRAY));
+                          }
+                          for (BoardType bt : BoardType.values()) {
+                              Location loc = boardLocations.get(bt);
+                              if (loc != null) {
+                                  sender.sendMessage(Component.text(" • Board [" + bt.id + "]: ", CYAN)
+                                          .append(Component.text(formatLoc(loc), NamedTextColor.WHITE)));
+                              } else {
+                                  sender.sendMessage(Component.text(" • Board [" + bt.id + "]: not placed", NamedTextColor.GRAY));
+                              }
+                          }
+                      }
+                      case "reload" -> {
+                          loadSettingsFromConfig();
+                          respawnAllSavedDisplays();
+                          sender.sendMessage(Component.text("✦ Reloaded StrudsGuide config and refreshed all spawn boards & NPC!", MINT));
+                      }
+                      default -> sendAdminHelp(sender);
+                  }
+                  return true;
+              }
+
+              private void sendAdminHelp(CommandSender s) {
+                  s.sendMessage(Component.text("══════ StrudsGuide Admin ══════", DARK_PINK, TextDecoration.BOLD));
+                  s.sendMessage(Component.text("/guide setup", GOLD).append(Component.text(" — One-click curved 4-board showcase + 3D Steve NPC!", NamedTextColor.GRAY)));
+                  s.sendMessage(Component.text("/guide setboard <whatsnew|pvp|economy|world>", GOLD).append(Component.text(" — Place 1 board facing you", NamedTextColor.GRAY)));
+                  s.sendMessage(Component.text("/guide setnpc [steve|player]", GOLD).append(Component.text(" — Place 3D Steve (or player skin) NPC here", NamedTextColor.GRAY)));
+                  s.sendMessage(Component.text("/guide npcskin <steve|player>", GOLD).append(Component.text(" — Change 3D NPC skin live", NamedTextColor.GRAY)));
+                  s.sendMessage(Component.text("/guide remove <board|npc|all>", GOLD).append(Component.text(" — Remove boards or NPC", NamedTextColor.GRAY)));
+                  s.sendMessage(Component.text("/guide reload", GOLD).append(Component.text(" — Refresh boards after editing config.yml", NamedTextColor.GRAY)));
+              }
+
+              @Override
+              public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String alias, @NotNull String[] args) {
+                  if (!command.getName().equalsIgnoreCase("guide") || !sender.hasPermission("strudsguide.admin")) {
+                      return Collections.emptyList();
+                  }
+                  String pref = args.length > 0 ? args[args.length - 1].toLowerCase(Locale.ROOT) : "";
+                  if (args.length == 1) {
+                      List<String> out = new ArrayList<>();
+                      for (String s : List.of("setup", "setboard", "setnpc", "npcskin", "remove", "list", "reload")) {
+                          if (s.startsWith(pref)) out.add(s);
+                      }
+                      return out;
+                  }
+                  if (args.length == 2) {
+                      String sub = args[0].toLowerCase(Locale.ROOT);
+                      List<String> opts = switch (sub) {
+                          case "setboard" -> List.of("whatsnew", "pvp", "economy", "world");
+                          case "remove", "delete" -> List.of("whatsnew", "pvp", "economy", "world", "npc", "all");
+                          case "setnpc", "npcskin" -> {
+                              List<String> names = new ArrayList<>();
+                              names.add("steve");
+                              for (Player pl : Bukkit.getOnlinePlayers()) names.add(pl.getName());
+                              yield names;
+                          }
+                          default -> Collections.emptyList();
+                      };
+                      List<String> out = new ArrayList<>();
+                      for (String o : opts) if (o.toLowerCase(Locale.ROOT).startsWith(pref)) out.add(o);
+                      return out;
+                  }
+                  return Collections.emptyList();
+              }
+
+              // ==================== ONE-CLICK SPAWN SHOWCASE & PLACEMENT ====================
+
+              private float snapYaw45(float yaw) {
+                  float norm = ((yaw % 360f) + 360f) % 360f;
+                  return Math.round(norm / 45f) * 45f;
+              }
+
+              private float normalizeYaw(float yaw) {
+                  float norm = yaw % 360f;
+                  if (norm > 180f) norm -= 360f;
+                  if (norm < -180f) norm += 360f;
+                  return norm;
+              }
+
+              // Spawns the 3D Steve NPC right at the admin + fans all 4 curved semi-holographic boards cleanly behind/around him!
+              private void setupFullShowcase(Player p) {
+                  Location origin = p.getLocation().clone();
+                  float facingYaw = snapYaw45(origin.getYaw());
+                  origin.setYaw(facingYaw);
+                  origin.setPitch(0f);
+
+                  // Place 3D Steve NPC right at origin facing the player's viewing direction
+                  npcLocation = origin.clone();
+
+                  // Direction vectors: forward = direction Steve faces, right = to Steve's right
+                  double rad = Math.toRadians(facingYaw);
+                  double fwdX = -Math.sin(rad);
+                  double fwdZ = Math.cos(rad);
+                  double rightX = -fwdZ;
+                  double rightZ = fwdX;
+
+                  // 4 sleek curved boards fanned neatly behind & flanking Steve (zero overlap, super cinematic!)
+                  // Angles & offsets relative to Steve: inner pair behind-left/right, outer pair angled inward
+                  double[][] layout = {
+                          {-7.2, -2.4, 30.0},   // WHATSNEW (far left, angled inward)
+                          {-2.6, -4.6, 10.0},   // PVP (back left)
+                          { 2.6, -4.6, -10.0},  // ECONOMY (back right)
+                          { 7.2, -2.4, -30.0}   // WORLD (far right, angled inward)
+                  };
+
+                  BoardType[] order = {BoardType.WHATSNEW, BoardType.PVP, BoardType.ECONOMY, BoardType.WORLD};
+                  for (int i = 0; i < order.length; i++) {
+                      double side = layout[i][0];
+                      double back = layout[i][1];
+                      float yawOffset = (float) layout[i][2];
+
+                      double bx = origin.getX() + (rightX * side) + (fwdX * back);
+                      double by = origin.getY() + 1.35;
+                      double bz = origin.getZ() + (rightZ * side) + (fwdZ * back);
+                      Location bLoc = new Location(origin.getWorld(), bx, by, bz, normalizeYaw(facingYaw + yawOffset), 0f);
+                      boardLocations.put(order[i], bLoc);
+                  }
+
+                  saveBoardsToDisk();
+                  respawnAllSavedDisplays();
+
+                  p.playSound(origin, Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
+                  p.sendMessage(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
+                          .append(Component.text("Spawned the full 4-board semi-holographic showcase + 3D ", MINT))
+                          .append(Component.text(npcSkin.equalsIgnoreCase("steve") ? "Steve" : npcSkin, GOLD, TextDecoration.BOLD))
+                          .append(Component.text(" Guide NPC! Use /guide setboard <name> to tweak any board individually.", MINT)));
+              }
+
+              private void placeSingleBoardAtPlayer(Player p, BoardType bt) {
+                  Location loc = p.getLocation().clone();
+                  // Place 1.5 blocks above player's feet facing directly BACK toward the player who placed it
+                  float facePlayerYaw = normalizeYaw(snapYaw45(loc.getYaw()) + 180f);
+                  Location bLoc = new Location(loc.getWorld(), loc.getX(), loc.getY() + 1.35, loc.getZ(), facePlayerYaw, 0f);
+                  boardLocations.put(bt, bLoc);
+                  saveBoardsToDisk();
+
+                  String tag = "board_" + bt.id;
+                  despawnTagged(tag);
+                  spawnBoardAt(bt, bLoc);
+
+                  p.playSound(bLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.9f, 1.3f);
+                  p.sendMessage(Component.text("✦ Placed the ", MINT)
+                          .append(Component.text(bt.title, GOLD, TextDecoration.BOLD))
+                          .append(Component.text(" holographic board right here!", MINT)));
+              }
+
+              private void placeNpcAtPlayer(Player p) {
+                  Location loc = p.getLocation().clone();
+                  loc.setYaw(snapYaw45(loc.getYaw()));
+                  loc.setPitch(0f);
+                  npcLocation = loc;
+                  saveBoardsToDisk();
+
+                  despawnTagged("npc");
+                  spawnNpcAt(loc);
+
+                  p.playSound(loc, Sound.BLOCK_BEACON_ACTIVATE, 0.8f, 1.3f);
+                  p.sendMessage(Component.text("✦ Placed the 3D ", MINT)
+                          .append(Component.text(npcSkin.equalsIgnoreCase("steve") ? "Steve" : npcSkin, GOLD, TextDecoration.BOLD))
+                          .append(Component.text(" Guide NPC right here! (Right-click to test)", MINT)));
+              }
+
+              // ==================== SEMI-HOLOGRAPHIC BOARD & 3D STEVE NPC SPAWNING ====================
+
+              private void respawnAllSavedDisplays() {
+                  despawnAllLoadedTaggedEntities();
+                  for (Map.Entry<BoardType, Location> e : boardLocations.entrySet()) {
+                      Location loc = e.getValue();
+                      if (loc != null && loc.getWorld() != null) {
+                          final BoardType bt = e.getKey();
+                          loc.getWorld().getChunkAtAsync(loc.getBlockX() >> 4, loc.getBlockZ() >> 4, true).thenRun(() ->
+                                  Bukkit.getScheduler().runTask(this, () -> spawnBoardAt(bt, loc))
+                          );
+                      }
+                  }
+                  if (npcLocation != null && npcLocation.getWorld() != null) {
+                      final Location loc = npcLocation;
+                      loc.getWorld().getChunkAtAsync(loc.getBlockX() >> 4, loc.getBlockZ() >> 4, true).thenRun(() ->
+                              Bukkit.getScheduler().runTask(this, () -> spawnNpcAt(loc))
+                      );
+                  }
+              }
+
+              private void despawnAllLoadedTaggedEntities() {
+                  for (World w : Bukkit.getWorlds()) {
+                      for (Entity ent : w.getEntities()) {
+                          if (ent.getPersistentDataContainer().has(tagKey, PersistentDataType.STRING)) {
+                              ent.remove();
+                          }
+                      }
+                  }
+                  spawnedEntityIds.clear();
+              }
+
+              private void despawnTagged(String tag) {
+                  List<UUID> tracked = spawnedEntityIds.remove(tag);
+                  if (tracked != null) {
+                      for (UUID id : tracked) {
+                          Entity e = Bukkit.getEntity(id);
+                          if (e != null) e.remove();
+                      }
+                  }
+                  for (World w : Bukkit.getWorlds()) {
+                      for (Entity ent : w.getEntities()) {
+                          String val = ent.getPersistentDataContainer().get(tagKey, PersistentDataType.STRING);
+                          if (tag.equals(val)) {
+                              ent.remove();
+                          }
+                      }
+                  }
+              }
+
+              private void spawnBoardAt(BoardType bt, Location loc) {
+                  World w = loc.getWorld();
+                  if (w == null) return;
+                  String tag = "board_" + bt.id;
+                  despawnTagged(tag);
+
+                  List<UUID> ids = new ArrayList<>(3);
+
+                  // 1. Main Semi-Holographic Fixed TextDisplay Board (scale >= 1.15f for full Java + Geyser Bedrock visibility!)
+                  TextDisplay td = w.spawn(loc, TextDisplay.class, d -> {
+                      d.text(buildBoardText(bt));
+                      d.setBillboard(Display.Billboard.FIXED);
+                      d.setBackgroundColor(BOARD_BG);
+                      d.setShadowed(true);
+                      d.setSeeThrough(false);
+                      d.setLineWidth(240);
+                      d.setAlignment(TextDisplay.TextAlignment.CENTER);
+                      d.setViewRange(0.75f);
+                      d.setBrightness(new Display.Brightness(15, 15));
+                      d.setTransformation(new Transformation(
+                              new Vector3f(0f, 0f, 0f),
+                              new AxisAngle4f(),
+                              new Vector3f(boardScale, boardScale, boardScale),
+                              new AxisAngle4f()
+                      ));
+                      d.setPersistent(true);
+                      d.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, tag);
+                  });
+                  ids.add(td.getUniqueId());
+
+                  // 2. Floating Glowing 3D Crest Icon perched right above the board!
+                  Location crestLoc = loc.clone().add(0.0, 2.85 * (boardScale / 1.05), 0.0);
+                  ItemDisplay crest = w.spawn(crestLoc, ItemDisplay.class, d -> {
+                      d.setItemStack(makeGlowItem(bt.crestMat));
+                      d.setBillboard(Display.Billboard.FIXED);
+                      d.setViewRange(0.75f);
+                      d.setBrightness(new Display.Brightness(15, 15));
+                      d.setTransformation(new Transformation(
+                              new Vector3f(0f, 0f, 0f),
+                              new AxisAngle4f(),
+                              new Vector3f(0.65f, 0.65f, 0.65f),
+                              new AxisAngle4f()
+                      ));
+                      d.setPersistent(true);
+                      d.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, tag);
+                  });
+                  ids.add(crest.getUniqueId());
+
+                  // 3. Invisible Clickable Interaction Hitbox so players can right-click any board to open its Dialog GUI!
+                  Location hitLoc = loc.clone().add(0.0, -0.35, 0.0);
+                  Interaction hitbox = w.spawn(hitLoc, Interaction.class, inter -> {
+                      inter.setInteractionWidth(2.4f);
+                      inter.setInteractionHeight(2.6f);
+                      inter.setResponsive(true);
+                      inter.setPersistent(true);
+                      inter.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, tag);
+                  });
+                  ids.add(hitbox.getUniqueId());
+
+                  spawnedEntityIds.put(tag, ids);
+              }
+
+              private void spawnNpcAt(Location loc) {
+                  World w = loc.getWorld();
+                  if (w == null) return;
+                  despawnTagged("npc");
+
+                  List<UUID> ids = new ArrayList<>(2);
+
+                  // Native Paper 1.21.11 / 26.2 3D Steve (or custom skin) Mannequin NPC!
+                  Mannequin npc = w.spawn(loc, Mannequin.class, m -> {
+                      if (npcSkin == null || npcSkin.equalsIgnoreCase("steve") || npcSkin.isBlank()) {
+                          m.setProfile(Mannequin.defaultProfile());
+                      } else {
+                          try {
+                              m.setProfile(ResolvableProfile.resolvableProfile().name(npcSkin).build());
+                          } catch (Throwable ex) {
+                              m.setProfile(Mannequin.defaultProfile());
+                          }
+                      }
+                      m.setImmovable(true);
+                      m.setInvulnerable(true);
+                      m.setSilent(true);
+                      m.setPersistent(true);
+                      m.customName(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
+                              .append(gradientText(npcTitle, 0xFF4FA3, 0xA855F7, true))
+                              .append(Component.text(" ✦", PURPLE, TextDecoration.BOLD)));
+                      m.setCustomNameVisible(true);
+                      m.setDescription(Component.text(npcSubtitle, GOLD, TextDecoration.BOLD));
+
+                      // Keep classic iconic 3D Steve visible while giving him flashy glowing gear in hand!
+                      EntityEquipment eq = m.getEquipment();
+                      if (eq != null) {
+                          eq.setItemInMainHand(makeGlowItem(Material.NETHERITE_SWORD));
+                          eq.setItemInOffHand(makeGlowItem(Material.ENCHANTED_BOOK));
+                      }
+                      m.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, "npc");
+                  });
+                  ids.add(npc.getUniqueId());
+
+                  // Floating spinning Nether Star halo crest hovering gently above Steve's head!
+                  Location starLoc = loc.clone().add(0.0, 2.55, 0.0);
+                  ItemDisplay star = w.spawn(starLoc, ItemDisplay.class, d -> {
+                      d.setItemStack(makeGlowItem(Material.NETHER_STAR));
+                      d.setBillboard(Display.Billboard.FIXED);
+                      d.setViewRange(0.75f);
+                      d.setBrightness(new Display.Brightness(15, 15));
+                      d.setTransformation(new Transformation(
+                              new Vector3f(0f, 0f, 0f),
+                              new AxisAngle4f(),
+                              new Vector3f(0.45f, 0.45f, 0.45f),
+                              new AxisAngle4f()
+                      ));
+                      d.setPersistent(true);
+                      d.getPersistentDataContainer().set(tagKey, PersistentDataType.STRING, "npc");
+                  });
+                  ids.add(star.getUniqueId());
+
+                  spawnedEntityIds.put("npc", ids);
+              }
+
+              private ItemStack makeGlowItem(Material mat) {
+                  ItemStack is = new ItemStack(mat);
+                  ItemMeta meta = is.getItemMeta();
+                  if (meta != null) {
+                      meta.addEnchant(Enchantment.UNBREAKING, 1, true);
+                      meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES);
+                      is.setItemMeta(meta);
+                  }
+                  return is;
+              }
+
+              private Component buildBoardText(BoardType bt) {
+                  net.kyori.adventure.text.TextComponent.Builder b = Component.text();
+                  b.append(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD))
+                          .append(gradientText(bt.title.toUpperCase(Locale.ROOT), bt.gradStart, bt.gradEnd, true))
+                          .append(Component.text(" ✦\n", PURPLE, TextDecoration.BOLD))
+                          .append(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n", TextColor.color(0x6D28D9)));
+
+                  if (bt == BoardType.WHATSNEW) {
+                      for (String line : whatsNewLines) {
+                          String[] split = line.split("—", 2);
+                          if (split.length == 2) {
+                              b.append(Component.text("▸ ", BRIGHT_PINK, TextDecoration.BOLD))
+                                      .append(Component.text(split[0].trim(), GOLD, TextDecoration.BOLD))
+                                      .append(Component.text(" — ", NamedTextColor.DARK_GRAY))
+                                      .append(Component.text(split[1].trim() + "\n", SLATE));
+                          } else {
+                              b.append(Component.text("▸ ", BRIGHT_PINK, TextDecoration.BOLD))
+                                      .append(Component.text(line + "\n", SLATE));
+                          }
+                      }
+                  } else {
+                      List<CmdEntry> list = getCommandsFor(bt);
+                      for (CmdEntry e : list) {
+                          b.append(Component.text("▸ ", BRIGHT_PINK, TextDecoration.BOLD))
+                                  .append(Component.text(e.command, GOLD, TextDecoration.BOLD))
+                                  .append(Component.text(" — ", NamedTextColor.DARK_GRAY))
+                                  .append(Component.text(e.description + "\n", SLATE));
+                      }
+                  }
+
+                  b.append(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n", TextColor.color(0x6D28D9)))
+                          .append(Component.text("» Right-Click Board or type ", NamedTextColor.GRAY))
+                          .append(Component.text(bt == BoardType.WHATSNEW ? "/updates" : "/commands", CYAN, TextDecoration.BOLD))
+                          .append(Component.text(" «", NamedTextColor.GRAY));
+                  return b.build();
+              }
+
+              private List<CmdEntry> getCommandsFor(BoardType bt) {
+                  return switch (bt) {
+                      case PVP -> PVP_COMMANDS;
+                      case ECONOMY -> ECONOMY_COMMANDS;
+                      case WORLD -> WORLD_COMMANDS;
+                      default -> Collections.emptyList();
+                  };
+              }
+
+              // ==================== FLASHY ZERO-LAG ANIMATION LOOP ====================
+
+              private void animateDisplaysTick() {
+                  animTick++;
+                  float spinYaw = (animTick * 7.5f) % 360f;
+                  float bobOffset = (float) Math.sin(animTick * 0.22) * 0.10f;
+
+                  // 1. Animate NPC (swirling dark-pink/purple particle ring + bobbing star + look at nearest player)
+                  if (npcLocation != null && npcLocation.getWorld() != null) {
+                      World w = npcLocation.getWorld();
+                      if (w.isChunkLoaded(npcLocation.getBlockX() >> 4, npcLocation.getBlockZ() >> 4)) {
+                          Player nearest = findNearestPlayer(npcLocation, 24.0);
+                          if (nearest != null) {
+                              List<UUID> npcIds = spawnedEntityIds.get("npc");
+                              if (npcIds != null) {
+                                  for (UUID id : npcIds) {
+                                      Entity ent = Bukkit.getEntity(id);
+                                      if (ent instanceof ItemDisplay star) {
+                                          star.setRotation(spinYaw, 0f);
+                                          star.setTransformation(new Transformation(
+                                                  new Vector3f(0f, bobOffset, 0f),
+                                                  new AxisAngle4f(),
+                                                  new Vector3f(0.45f, 0.45f, 0.45f),
+                                                  new AxisAngle4f()
+                                          ));
+                                      } else if (ent instanceof Mannequin man) {
+                                          if (nearest.getLocation().distanceSquared(npcLocation) <= 64.0) {
+                                              double dx = nearest.getLocation().getX() - npcLocation.getX();
+                                              double dz = nearest.getLocation().getZ() - npcLocation.getZ();
+                                              float lookYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                                              man.setRotation(lookYaw, 0f);
+                                          }
+                                      }
+                                  }
+                              }
+
+                              // Sleek dual-helix dark-pink & purple dust swirl around Steve's base
+                              double angle1 = animTick * 0.35;
+                              double angle2 = angle1 + Math.PI;
+                              double r = 0.92;
+                              Particle.DustOptions pinkDust = new Particle.DustOptions(Color.fromRGB(0xFF, 0x4F, 0xA3), 1.0f);
+                              Particle.DustOptions purpleDust = new Particle.DustOptions(Color.fromRGB(0xA8, 0x55, 0xF7), 1.0f);
+                              w.spawnParticle(Particle.DUST,
+                                      npcLocation.getX() + Math.cos(angle1) * r,
+                                      npcLocation.getY() + 0.18 + (bobOffset * 0.5),
+                                      npcLocation.getZ() + Math.sin(angle1) * r,
+                                      1, 0, 0, 0, 0, pinkDust);
+                              w.spawnParticle(Particle.DUST,
+                                      npcLocation.getX() + Math.cos(angle2) * r,
+                                      npcLocation.getY() + 0.18 - (bobOffset * 0.5),
+                                      npcLocation.getZ() + Math.sin(angle2) * r,
+                                      1, 0, 0, 0, 0, purpleDust);
+                              if ((animTick % 5) == 0) {
+                                  w.spawnParticle(Particle.END_ROD,
+                                          npcLocation.getX(), npcLocation.getY() + 2.4, npcLocation.getZ(),
+                                          1, 0.25, 0.15, 0.25, 0.01);
+                              }
+                          }
+                      }
+                  }
+
+                  // 2. Spin & gently bob the floating 3D crest icon above each placed board when players are nearby
+                  for (Map.Entry<BoardType, Location> e : boardLocations.entrySet()) {
+                      Location bLoc = e.getValue();
+                      if (bLoc == null || bLoc.getWorld() == null) continue;
+                      if (!bLoc.getWorld().isChunkLoaded(bLoc.getBlockX() >> 4, bLoc.getBlockZ() >> 4)) continue;
+                      if (findNearestPlayer(bLoc, 24.0) == null) continue;
+
+                      List<UUID> ids = spawnedEntityIds.get("board_" + e.getKey().id);
+                      if (ids == null) continue;
+                      for (UUID id : ids) {
+                          Entity ent = Bukkit.getEntity(id);
+                          if (ent instanceof ItemDisplay crest) {
+                              crest.setRotation(spinYaw, 0f);
+                              crest.setTransformation(new Transformation(
+                                      new Vector3f(0f, bobOffset, 0f),
+                                      new AxisAngle4f(),
+                                      new Vector3f(0.65f, 0.65f, 0.65f),
+                                      new AxisAngle4f()
+                              ));
+                          }
+                      }
+                  }
+              }
+
+              private Player findNearestPlayer(Location loc, double maxDist) {
+                  double maxD2 = maxDist * maxDist;
+                  Player best = null;
+                  double bestD2 = maxD2;
+                  for (Player p : loc.getWorld().getPlayers()) {
+                      double d2 = p.getLocation().distanceSquared(loc);
+                      if (d2 < bestD2) {
+                          bestD2 = d2;
+                          best = p;
+                      }
+                  }
+                  return best;
+              }
+
+              // ==================== NATIVE PAPER DIALOG GUIs (/commands & /updates) ====================
+
+              private static Component spriteLabel(String sprite, String text, TextColor color) {
+                  return Component.object(net.kyori.adventure.text.object.ObjectContents.sprite(
+                          net.kyori.adventure.key.Key.key("minecraft:items"),
+                          net.kyori.adventure.key.Key.key("minecraft:item/" + sprite)))
+                          .append(Component.text(" " + text, color));
+              }
+
+              public void openCommandsHubDialog(Player player) {
+                  List<ActionButton> buttons = List.of(
+                          ActionButton.create(
+                                  spriteLabel("nether_star", "What's New!", GOLD),
+                                  Component.text("See the newest StrudSMP features & updates"),
+                                  160,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
+                                          markPlayerSeenUpdate(p.getUniqueId());
+                                          openUpdatesDialog(p);
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("netherite_sword", "PvP, Duels & Teams", NamedTextColor.RED),
+                                  Component.text("/duel, /teams, /tc, /rtpq & /stats"),
+                                  160,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                                          openCategoryDialog(p, BoardType.PVP);
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("emerald", "Economy & Shops", MINT),
+                                  Component.text("/itemshop, /ah, /sell, /order, /sinshop, /daily & /bal"),
+                                  160,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                                          openCategoryDialog(p, BoardType.ECONOMY);
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("ender_pearl", "World, Homes & Utility", CYAN),
+                                  Component.text("/home, /homes, /ec, /echest, /rtp, /tpa, /settings & /afk"),
+                                  160,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                                          openCategoryDialog(p, BoardType.WORLD);
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          )
+                  );
+
+                  ActionButton closeBtn = ActionButton.create(Component.text("Close", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) p.closeDialog();
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  Component subtitle = Component.text("Pick a category to browse commands — click any command to run it instantly!", NamedTextColor.GRAY);
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(gradientText("StrudSMP Command Guide", 0xFF4FA3, 0xA855F7, true))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(List.of(DialogBody.plainMessage(subtitle)))
+                                  .build())
+                          .type(DialogType.multiAction(buttons).exitAction(closeBtn).columns(2).build()));
+                  player.showDialog(dlg);
+              }
+
+              public void openCategoryDialog(Player player, BoardType bt) {
+                  if (bt == BoardType.WHATSNEW) {
+                      openUpdatesDialog(player);
+                      return;
+                  }
+                  List<CmdEntry> cmds = getCommandsFor(bt);
+                  List<ActionButton> buttons = new ArrayList<>();
+                  for (CmdEntry e : cmds) {
+                      Component label = spriteLabel(e.sprite, e.command, GOLD);
+                      Component tooltip = Component.text(e.description + (e.runCommand != null ? " (Click to run!)" : ""), NamedTextColor.GRAY);
+                      buttons.add(ActionButton.create(label, tooltip, 165,
+                              DialogAction.customClick((r, a) -> {
+                                  if (a instanceof Player p) {
+                                      p.closeDialog();
+                                      if (e.runCommand != null) {
+                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand(e.runCommand));
+                                      } else {
+                                          p.sendMessage(Component.text("✦ Usage: ", DARK_PINK, TextDecoration.BOLD)
+                                                  .append(Component.text(e.command, GOLD, TextDecoration.BOLD))
+                                                  .append(Component.text(" — " + e.description, NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false)));
+                                      }
+                                  }
+                              }, ClickCallback.Options.builder().uses(1).build())));
+                  }
+
+                  ActionButton backBtn = ActionButton.create(Component.text("Back", NamedTextColor.RED), null, 140,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+                                  openCommandsHubDialog(p);
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(gradientText(bt.title, bt.gradStart, bt.gradEnd, true))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(List.of(DialogBody.plainMessage(Component.text("Click any command button below to run it right away!", NamedTextColor.GRAY))))
+                                  .build())
+                          .type(DialogType.multiAction(buttons).exitAction(backBtn).columns(2).build()));
+                  player.showDialog(dlg);
+              }
+
+              public void openUpdatesDialog(Player player) {
+                  List<DialogBody> bodies = new ArrayList<>();
+                  for (String line : whatsNewLines) {
+                      String[] split = line.split("—", 2);
+                      if (split.length == 2) {
+                          bodies.add(DialogBody.plainMessage(
+                                  Component.text("✦ ", BRIGHT_PINK, TextDecoration.BOLD)
+                                          .append(Component.text(split[0].trim(), GOLD, TextDecoration.BOLD))
+                                          .append(Component.text(" — ", NamedTextColor.DARK_GRAY))
+                                          .append(Component.text(split[1].trim(), SLATE))
+                          ));
+                      } else {
+                          bodies.add(DialogBody.plainMessage(
+                                  Component.text("✦ ", BRIGHT_PINK, TextDecoration.BOLD)
+                                          .append(Component.text(line, SLATE))
+                          ));
+                      }
+                  }
+
+                  List<ActionButton> actions = List.of(
+                          ActionButton.create(
+                                  spriteLabel("netherite_sword", "Try /duel", NamedTextColor.GREEN),
+                                  Component.text("Open the 1v1 Duels GUI"),
+                                  145,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.closeDialog();
+                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand("duel"));
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          ),
+                          ActionButton.create(
+                                  spriteLabel("golden_helmet", "Try /teams", CYAN),
+                                  Component.text("Open the Teams GUI"),
+                                  145,
+                                  DialogAction.customClick((r, a) -> {
+                                      if (a instanceof Player p) {
+                                          p.closeDialog();
+                                          Bukkit.getScheduler().runTask(this, () -> p.performCommand("teams"));
+                                      }
+                                  }, ClickCallback.Options.builder().uses(1).build())
+                          )
+                  );
+
+                  ActionButton backBtn = ActionButton.create(Component.text("All Commands", NamedTextColor.YELLOW), null, 145,
+                          DialogAction.customClick((r, a) -> {
+                              if (a instanceof Player p) {
+                                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
+                                  openCommandsHubDialog(p);
+                              }
+                          }, ClickCallback.Options.builder().uses(1).build()));
+
+                  Dialog dlg = Dialog.create(b -> b.empty()
+                          .base(DialogBase.builder(gradientText("✦ " + whatsNewTitle + " ✦", 0xFF4FA3, 0xFBBF24, true))
+                                  .pause(false).afterAction(DialogBase.DialogAfterAction.NONE)
+                                  .body(bodies)
+                                  .build())
+                          .type(DialogType.multiAction(actions).exitAction(backBtn).columns(2).build()));
+                  player.showDialog(dlg);
+              }
+
+              // ==================== INTERACTION, PROTECTION & LOGIN UPDATE ALERT ====================
+
+              private void handleEntityClick(Player player, Entity clicked) {
+                  String tag = clicked.getPersistentDataContainer().get(tagKey, PersistentDataType.STRING);
+                  if (tag == null) return;
+
+                  long now = System.currentTimeMillis();
+                  long prev = clickCooldownMs.getOrDefault(player.getUniqueId(), 0L);
+                  if (now - prev < 350L) return;
+                  clickCooldownMs.put(player.getUniqueId(), now);
+
+                  player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.25f);
+                  if (tag.equals("npc")) {
+                      openCommandsHubDialog(player);
+                  } else if (tag.startsWith("board_")) {
+                      BoardType bt = BoardType.fromId(tag.substring("board_".length()));
+                      if (bt == BoardType.WHATSNEW) {
+                          markPlayerSeenUpdate(player.getUniqueId());
+                          openUpdatesDialog(player);
+                      } else if (bt != null) {
+                          openCategoryDialog(player, bt);
+                      } else {
+                          openCommandsHubDialog(player);
+                      }
+                  }
+              }
+
+              @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+              public void onInteractEntity(PlayerInteractEntityEvent event) {
+                  if (event.getHand() != EquipmentSlot.HAND) return;
+                  if (event.getRightClicked().getPersistentDataContainer().has(tagKey, PersistentDataType.STRING)) {
+                      event.setCancelled(true);
+                      handleEntityClick(event.getPlayer(), event.getRightClicked());
+                  }
+              }
+
+              @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+              public void onInteractAtEntity(PlayerInteractAtEntityEvent event) {
+                  if (event.getHand() != EquipmentSlot.HAND) return;
+                  if (event.getRightClicked().getPersistentDataContainer().has(tagKey, PersistentDataType.STRING)) {
+                      event.setCancelled(true);
+                      handleEntityClick(event.getPlayer(), event.getRightClicked());
+                  }
+              }
+
+              @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+              public void onNpcDamage(EntityDamageEvent event) {
+                  if (event.getEntity().getPersistentDataContainer().has(tagKey, PersistentDataType.STRING)) {
+                      event.setCancelled(true);
+                  }
+              }
+
+              @EventHandler(priority = EventPriority.MONITOR)
+              public void onPlayerJoin(PlayerJoinEvent event) {
+                  Player p = event.getPlayer();
+                  int lastSeen = seenUpdateVersion.getOrDefault(p.getUniqueId(), 0);
+                  if (lastSeen >= updateVersion) return;
+
+                  Bukkit.getScheduler().runTaskLater(this, () -> {
+                      if (!p.isOnline()) return;
+                      markPlayerSeenUpdate(p.getUniqueId());
+                      p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.7f, 1.3f);
+                      p.sendMessage(Component.empty());
+                      p.sendMessage(Component.text("✦ ", DARK_PINK, TextDecoration.BOLD)
+                              .append(gradientText("NEW STRUDSMP UPDATES LIVE!", 0xFF4FA3, 0xFBBF24, true))
+                              .append(Component.text("  [Click to View /updates]", CYAN, TextDecoration.BOLD)
+                                      .clickEvent(ClickEvent.runCommand("/updates"))));
+                      p.sendMessage(Component.text("  Use ", NamedTextColor.GRAY)
+                              .append(Component.text("/commands", GOLD, TextDecoration.BOLD)
+                                      .clickEvent(ClickEvent.runCommand("/commands")))
+                              .append(Component.text(" anytime to browse all server commands!", NamedTextColor.GRAY)));
+                      p.sendMessage(Component.empty());
+
+                      if (autoOpenOnUpdate) {
+                          openUpdatesDialog(p);
+                      }
+                  }, 50L);
+              }
+
+              // ==================== HELPERS & STORAGE ====================
+
+              private void markPlayerSeenUpdate(UUID uid) {
+                  if (seenUpdateVersion.getOrDefault(uid, 0) < updateVersion) {
+                      seenUpdateVersion.put(uid, updateVersion);
+                      Bukkit.getScheduler().runTaskAsynchronously(this, this::saveSeenToDisk);
+                  }
+              }
+
+              private Component gradientText(String text, int startRgb, int endRgb, boolean bold) {
+                  if (text == null || text.isEmpty()) return Component.empty();
+                  int r1 = (startRgb >> 16) & 0xFF, g1 = (startRgb >> 8) & 0xFF, b1 = startRgb & 0xFF;
+                  int r2 = (endRgb >> 16) & 0xFF, g2 = (endRgb >> 8) & 0xFF, b2 = endRgb & 0xFF;
+                  int len = text.length();
+                  net.kyori.adventure.text.TextComponent.Builder out = Component.text();
+                  for (int i = 0; i < len; i++) {
+                      double t = (len == 1) ? 0.0 : ((double) i / (len - 1));
+                      int r = (int) Math.round(r1 + (r2 - r1) * t);
+                      int g = (int) Math.round(g1 + (g2 - g1) * t);
+                      int b = (int) Math.round(b1 + (b2 - b1) * t);
+                      Component ch = Component.text(String.valueOf(text.charAt(i)), TextColor.color(r, g, b));
+                      if (bold) ch = ch.decorate(TextDecoration.BOLD);
+                      out.append(ch);
+                  }
+                  return out.build();
+              }
+
+              private String formatLoc(Location l) {
+                  return l.getWorld().getName() + " (" + l.getBlockX() + ", " + l.getBlockY() + ", " + l.getBlockZ() + ")";
+              }
+
+              private void loadBoardsFromDisk() {
+                  boardLocations.clear();
+                  npcLocation = null;
+                  if (!boardsFile.exists()) return;
+                  YamlConfiguration cfg = YamlConfiguration.loadConfiguration(boardsFile);
+                  if (cfg.isConfigurationSection("npc")) {
+                      npcLocation = readLocation(cfg.getConfigurationSection("npc"));
+                  }
+                  ConfigurationSection bSec = cfg.getConfigurationSection("boards");
+                  if (bSec != null) {
+                      for (String k : bSec.getKeys(false)) {
+                          BoardType bt = BoardType.fromId(k);
+                          if (bt != null) {
+                              Location loc = readLocation(bSec.getConfigurationSection(k));
+                              if (loc != null) boardLocations.put(bt, loc);
+                          }
+                      }
+                  }
+              }
+
+              private void saveBoardsToDisk() {
+                  YamlConfiguration cfg = new YamlConfiguration();
+                  if (npcLocation != null && npcLocation.getWorld() != null) {
+                      writeLocation(cfg, "npc", npcLocation);
+                  }
+                  for (Map.Entry<BoardType, Location> e : boardLocations.entrySet()) {
+                      if (e.getValue() != null && e.getValue().getWorld() != null) {
+                          writeLocation(cfg, "boards." + e.getKey().id, e.getValue());
+                      }
+                  }
+                  try {
+                      getDataFolder().mkdirs();
+                      cfg.save(boardsFile);
+                  } catch (IOException ex) {
+                      getLogger().warning("Failed saving boards.yml: " + ex.getMessage());
+                  }
+              }
+
+              private Location readLocation(ConfigurationSection s) {
+                  if (s == null) return null;
+                  World w = Bukkit.getWorld(s.getString("world", "world"));
+                  if (w == null) return null;
+                  return new Location(w, s.getDouble("x"), s.getDouble("y"), s.getDouble("z"),
+                          (float) s.getDouble("yaw"), (float) s.getDouble("pitch"));
+              }
+
+              private void writeLocation(YamlConfiguration cfg, String path, Location l) {
+                  cfg.set(path + ".world", l.getWorld().getName());
+                  cfg.set(path + ".x", l.getX());
+                  cfg.set(path + ".y", l.getY());
+                  cfg.set(path + ".z", l.getZ());
+                  cfg.set(path + ".yaw", l.getYaw());
+                  cfg.set(path + ".pitch", l.getPitch());
+              }
+
+              private void loadSeenFromDisk() {
+                  seenUpdateVersion.clear();
+                  if (!seenFile.exists()) return;
+                  YamlConfiguration cfg = YamlConfiguration.loadConfiguration(seenFile);
+                  for (String k : cfg.getKeys(false)) {
+                      try {
+                          seenUpdateVersion.put(UUID.fromString(k), cfg.getInt(k, 0));
+                      } catch (Throwable ignored) {}
+                  }
+              }
+
+              private synchronized void saveSeenToDisk() {
+                  YamlConfiguration cfg = new YamlConfiguration();
+                  for (Map.Entry<UUID, Integer> e : seenUpdateVersion.entrySet()) {
+                      cfg.set(e.getKey().toString(), e.getValue());
+                  }
+                  try {
+                      getDataFolder().mkdirs();
+                      cfg.save(seenFile);
+                  } catch (IOException ignored) {}
+              }
+          }
+          EOF
+
+      - name: Compile JAR
+        run: mvn -B package
+
+      - name: Upload Plugin JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: StrudsGuide-1.0.0
+          path: target/StrudsGuide-1.0.0.jar
+          if-no-files-found: error
